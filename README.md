@@ -30,7 +30,7 @@ Unit, browser-DOM integration and clean-build tests run in [GitHub Actions](http
 
 Release files have GitHub artifact attestations. The readable sources are bundled with esbuild without minification. A clean build reproduces the release byte-for-byte. ZIP decompression uses the bundled fflate library; no Node.js or Electron APIs are required.
 
-Review text is rendered as text, never executable HTML. Copy only writes film titles and years to the clipboard; it never reads clipboard contents. See section 11 for network and data disclosures.
+Review text is rendered as text, never executable HTML. Copy writes rating section headings and film titles and years to the clipboard; it never reads clipboard contents. See section 11 for network and data disclosures.
 
 ## Table of contents
 
@@ -75,7 +75,7 @@ Import the complete ZIP to include older reviews. Live refresh can add reviews a
 
 ### Copy and export
 
-**Copy → Both / Movies / Shorts** copies plain `Title (Year)`, one film per line. It never includes reviews, ratings or extra metadata. Search and filters do not change these complete copy categories.
+**Copy → Both / Movies / Shorts** groups films under `5 STAR RATED:`, `4.5 STAR RATED:` and lower rating headings, with `UNRATED:` last. Empty groups are omitted. Each film is plain `Title (Year)`, one per line, newest logged first within each group. When log dates are unavailable, saved Letterboxd order is used, then title. Reviews and extra metadata are excluded. Search and filters do not change these complete copy categories.
 
 **Refresh before copying** is on by default. If Letterboxd blocks the request, Copy uses the saved library and says so. Disable the setting to copy immediately.
 
@@ -117,7 +117,7 @@ Assign shortcuts under **Settings → Hotkeys** by searching for **Letterboxd Li
 - **Reviews:** collapsed text review history, with dates inside details.
 - **Stats:** clickable rating and release-decade charts, runtime, format breakdown, oldest/newest and longest/shortest films.
 - **Import:** watched films, ratings, diary entry dates and text reviews from a Letterboxd ZIP. Watchlists, deleted entries and private profile fields are not saved.
-- **Copy:** title and year only, for movies, shorts or both.
+- **Copy:** titles and years grouped by your star rating, newest logged first, for movies, shorts or both.
 - **Export:** a complete CSV with optional ratings and review text.
 - **Appearance:** Obsidian fonts and theme colors, light/dark support, optional posters.
 

@@ -10,10 +10,24 @@ const films=[{title:'Zulu',year:2000,path:'/film/zulu/',runtime:90},{title:'A sh
 test('short boundary and unknown runtimes',()=>{
  assert.equal(kind({runtime:40}),'short');assert.equal(kind({runtime:41}),'movie');assert.equal(kind({runtime:null}),'unknown');assert.equal(kind({runtime:-1}),'unknown');
 });
-test('copy groups include titles and years only; both includes unknowns',()=>{
- assert.equal(text(films,'movie'),'Zulu (2000)');assert.equal(text(films,'short'),'A short, "yes" (1900)');
- assert.equal(text([...films,films[0]],'all'),'A short, "yes" (1900)\nUnknown (2026)\nZulu (2000)');
+test('copy groups include rating headings, titles and years; both includes unknowns',()=>{
+ assert.equal(text(films,'movie'),'UNRATED:\n\nZulu (2000)');assert.equal(text(films,'short'),'UNRATED:\n\nA short, "yes" (1900)');
+ assert.equal(text([...films,films[0]],'all'),'UNRATED:\n\nA short, "yes" (1900)\nUnknown (2026)\nZulu (2000)');
  assert.equal(text([],'all'),'');assert.equal(select(films,'all').length,3);
+});
+test('copy orders rating groups highest first and films newest logged first without mutating input',()=>{
+ const entries=[
+  {...films[0],rating:5,loggedDate:'2020-01-01'},
+  {...films[1],rating:5,loggedDate:'2025-01-01'},
+  {...films[2],rating:.5},
+  {title:'Recent four',year:2020,path:'/film/recent/',runtime:90,rating:4.5,loggedOrder:0},
+  {title:'Older four',year:2020,path:'/film/older/',runtime:90,rating:4.5,loggedOrder:10},
+  {title:'Unrated',year:2020,path:'/film/unrated/',runtime:90,rating:null},
+ ];
+ const before=JSON.stringify(entries);
+ assert.equal(text([...entries,entries[0]],'all'),'5 STAR RATED:\n\nA short, "yes" (1900)\nZulu (2000)\n\n4.5 STAR RATED:\n\nRecent four (2020)\nOlder four (2020)\n\n0.5 STAR RATED:\n\nUnknown (2026)\n\nUNRATED:\n\nUnrated (2020)');
+ assert.equal(text(entries,'short'),'5 STAR RATED:\n\nA short, "yes" (1900)');
+ assert.equal(JSON.stringify(entries),before);
 });
 test('runtime parsing accepts hours, minutes, and old markup',()=>{
  assert.equal(parseRuntime('"duration":"PT1H49M"'),109);assert.equal(parseRuntime('"duration":"PT8M"'),8);
@@ -52,7 +66,7 @@ test('failed save keeps the saved library intact',async()=>{
 });
 test('blocked live refresh leaves the cached list usable',async()=>{
  const p=pluginFixture(),before=JSON.stringify(p.data);p.fetchPage=async()=>{throw new Error('HTTP 403');};
- await p.refresh();assert.equal(JSON.stringify(p.data),before);assert.equal(p.syncing,false);assert.equal(text(p.data.films,'movie'),'Zulu (2000)');assert.match(p.error,/403/);
+ await p.refresh();assert.equal(JSON.stringify(p.data),before);assert.equal(p.syncing,false);assert.equal(text(p.data.films,'movie'),'UNRATED:\n\nZulu (2000)');assert.match(p.error,/403/);
 });
 const {parseMetadata,smallPoster,stats,validUsername,filmUrl,exportData}=sandbox.module.exports.core;
 test('metadata parser reads real Letterboxd structured data and a small poster',()=>{
@@ -118,15 +132,15 @@ test('copy awaits refresh and uses the refreshed library',async()=>{
  const {p,copies}=clipboardFixture();let finish;
  p.refresh=()=>new Promise(resolve=>{finish=()=>{p.data.films=[{title:'Fresh',year:2026,path:'/film/fresh/',runtime:90}];resolve(true);};});
  const pending=p.copyFilms('movie');assert.equal(copies.length,0);assert.equal(p.copying,true);
- finish();assert.equal(await pending,true);assert.equal(copies[0],'Fresh (2026)');assert.equal(p.copying,false);
+ finish();assert.equal(await pending,true);assert.equal(copies[0],'UNRATED:\n\nFresh (2026)');assert.equal(p.copying,false);
 });
 test('copy falls back to saved films when Letterboxd blocks refresh',async()=>{
  const {p,copies}=clipboardFixture();p.fetchPage=async()=>{throw new Error('HTTP 403');};
- assert.equal(await p.copyFilms('short'),true);assert.equal(copies[0],'A short, "yes" (1900)');assert.match(p.error,/403/);assert.equal(p.copying,false);
+ assert.equal(await p.copyFilms('short'),true);assert.equal(copies[0],'UNRATED:\n\nA short, "yes" (1900)');assert.match(p.error,/403/);assert.equal(p.copying,false);
 });
 test('disabled refresh-before-copy copies immediately without requesting refresh',async()=>{
  const {p,copies}=clipboardFixture();p.settings.refreshBeforeCopy=false;p.refresh=()=>{throw new Error('Unexpected refresh');};
- assert.equal(await p.copyFilms('movie'),true);assert.equal(copies[0],'Zulu (2000)');
+ assert.equal(await p.copyFilms('movie'),true);assert.equal(copies[0],'UNRATED:\n\nZulu (2000)');
 });
 test('copy waits for an existing refresh and does not start another',async()=>{
  const {p,copies}=clipboardFixture();let finish,runs=0;

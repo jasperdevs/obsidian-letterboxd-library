@@ -408,7 +408,19 @@ function select(films, group = "all") {
   return [...new Map(films.map((f) => [f.path, f])).values()].filter((f) => group === "all" || kind(f) === group).sort((a, b) => a.title.localeCompare(b.title, "en", { sensitivity: "base", numeric: true }) || a.year - b.year);
 }
 function text(films, group) {
-  return select(films, group).map(LINE).join("\n");
+  const filmsByDate = filterFilms(films, { category: group, sort: "logged", direction: "desc" });
+  const sections = [];
+  for (let rating = 5; rating >= 0.5; rating -= 0.5) {
+    const rated = filmsByDate.filter((film) => film.rating === rating);
+    if (rated.length) sections.push(`${rating} STAR RATED:
+
+${rated.map(LINE).join("\n")}`);
+  }
+  const unrated = filmsByDate.filter((film) => !Number.isFinite(film.rating) || film.rating < 0.5 || film.rating > 5);
+  if (unrated.length) sections.push(`UNRATED:
+
+${unrated.map(LINE).join("\n")}`);
+  return sections.join("\n\n");
 }
 function parseList(html) {
   const doc = new DOMParser().parseFromString(html, "text/html");

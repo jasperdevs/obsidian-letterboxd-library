@@ -136,7 +136,7 @@ test('copy uses a fresh snapshot; filters, direction, and resetting work with re
   const search=root.querySelector('input[type=search]');search.value='Beta';search.dispatchEvent(new h.dom.window.Event('input'));
   assert.equal(root.querySelectorAll('.lb-film').length,1);
   [...root.querySelectorAll('button')].find(b=>b.textContent==='Copy').click();await h.menus.at(-1).items[0].action();
-  assert.equal(h.copies.at(-1).split('\n').length,3);assert.ok(h.requests.filter(u=>u.endsWith('/films/by/date/')).length>=2);
+  assert.equal(h.copies.at(-1).split('\n').filter(line=>line && !line.endsWith(':')).length,3);assert.ok(h.requests.filter(u=>u.endsWith('/films/by/date/')).length>=2);
   [...root.querySelectorAll('button')].find(b=>b.textContent==='Reset').click();assert.equal(root.querySelectorAll('.lb-film').length,3);
   assert.equal(root.querySelector('[aria-label="Sort films"]').value,'logged');assert.equal(root.querySelector('[aria-label="Sort direction"]').value,'desc');
 });
@@ -208,7 +208,7 @@ test('review sections start collapsed, render unsafe text inertly, and do not af
   const root=h.render(),details=[...root.querySelectorAll('details.lb-reviews')].find(d=>d.querySelector('.lb-review-text'));
   assert.ok(details);assert.equal(details.open,false);assert.equal(details.querySelector('summary').textContent,'Reviews (2)');
   assert.equal(details.querySelectorAll('.lb-review').length,2);assert.equal(details.querySelector('.lb-review-text').textContent,raw);assert.equal(details.querySelector('img,script'),null);
-  h.plugin.settings.refreshBeforeCopy=false;await h.plugin.copyFilms('all');assert.equal(h.copies.at(-1),'Alpha (2020)\nBeta (2021)\nShort (1900)');
+  h.plugin.settings.refreshBeforeCopy=false;await h.plugin.copyFilms('all');assert.equal(h.copies.at(-1),'5 STAR RATED:\n\nAlpha (2020)\n\n4 STAR RATED:\n\nBeta (2021)\n\nUNRATED:\n\nShort (1900)');
 });
 test('RSS text is sanitized, watch-only events are not reviews, and stored review history survives refresh',async()=>{
   const h=await loaded();
@@ -276,7 +276,7 @@ test('pagination defaults to 50, navigates without duplicates, resets filters an
   get('Go to page').value='0';get('Go to page').dispatchEvent(new h.dom.window.Event('change'));assert.deepEqual(titles(),first);
   get('Next page').click();get('Search films').value='123';get('Search films').dispatchEvent(new h.dom.window.Event('input'));
   assert.deepEqual(titles(),['Film 123']);assert.equal(root.querySelector('.lb-pagination').hidden,true);
-  await h.plugin.copyFilms('all');assert.equal(h.copies.at(-1).split('\n').length,123);
+  await h.plugin.copyFilms('all');assert.equal(h.copies.at(-1).split('\n').filter(line=>line && !line.endsWith(':')).length,123);
   const exported=await h.plugin.exportLibrary();assert.equal(h.files.get(exported).trim().split('\n').length,124);
   [...root.querySelectorAll('button')].find(el=>el.textContent==='Reset').click();
   get('Films per page').value='25';get('Films per page').dispatchEvent(new h.dom.window.Event('change'));await h.plugin.saveQueue;
@@ -314,14 +314,14 @@ test('mobile ZIP import handles compressed UTF-8 exports without Node runtime mo
   await h.plugin.importFile({name:'export.zip',size:zip.length,arrayBuffer:async()=>zip.buffer});
   assert.equal(h.plugin.activeFilms().length,1);assert.equal(h.plugin.activeFilms()[0].title,'Cléo from 5 to 7');
   const root=h.render();assert.equal(root.querySelectorAll('.lb-film').length,1);
-  h.plugin.settings.refreshBeforeCopy=false;await h.plugin.copyFilms('all');assert.equal(h.copies.at(-1),'Cléo from 5 to 7 (1962)');
+  h.plugin.settings.refreshBeforeCopy=false;await h.plugin.copyFilms('all');assert.equal(h.copies.at(-1),'UNRATED:\n\nCléo from 5 to 7 (1962)');
   assert.ok(await h.plugin.exportLibrary());
 });
 
 test('mobile public refresh and attached file picker use browser APIs and keep all copy groups complete',async()=>{
   const h=harness({mobile:true});await h.plugin.onload();await h.plugin.saveSettings({username:'reader_one'});setupRoutes(h);
   assert.equal(await h.plugin.refresh(),true);assert.equal(h.plugin.activeFilms().length,3);
-  for(const [group,count] of [['all',3],['movie',2],['short',1]]){await h.plugin.copyFilms(group);assert.equal(h.copies.at(-1).split('\n').length,count);}
+  for(const [group,count] of [['all',3],['movie',2],['short',1]]){await h.plugin.copyFilms(group);assert.equal(h.copies.at(-1).split('\n').filter(line=>line && !line.endsWith(':')).length,count);}
   h.plugin.chooseImport();const input=h.document.querySelector('input[type=file]');assert.ok(input);assert.match(input.accept,/application\/zip/);
   input.dispatchEvent(new h.dom.window.Event('cancel'));assert.equal(input.isConnected,false);
   h.plugin.chooseImport();h.plugin.onunload();assert.equal(h.document.querySelector('input[type=file]'),null);
