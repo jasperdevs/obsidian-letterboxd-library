@@ -93,7 +93,6 @@ ul { list-style: none; }
 .showcase, .features-grid-section, .installation, .faq { padding: 64px 0; }
 .features-grid-section, .faq { background: var(--bg-alt); }
 .section-header { text-align: center; margin-bottom: 64px; }
-.section-label { display: inline-block; font-size: 13px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--label); margin-bottom: 16px; }
 .section-title { font-size: 48px; font-weight: 700; line-height: 1.2; letter-spacing: -.02em; margin-bottom: 16px; }
 .section-subtitle { font-size: 18px; color: var(--muted); max-width: 600px; margin: 0 auto; }
 
