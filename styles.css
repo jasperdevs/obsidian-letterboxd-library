@@ -45,7 +45,7 @@
 .letterboxd-library .lb-section-title { font-weight:var(--font-semibold); font-size:var(--font-ui-small); }
 .letterboxd-library .lb-chart-subtitle { color:var(--text-muted); font-size:var(--font-ui-smaller); margin-top:4px; }
 .letterboxd-library .lb-histogram { display:flex; align-items:stretch; gap:3px; height:160px; margin-top:20px; }
-.letterboxd-library button.lb-hist-column { display:flex; flex:1; flex-direction:column; align-items:center; min-width:0; height:auto; padding:0; border:0; border-radius:2px; background:transparent; box-shadow:none; color:inherit; }
+.letterboxd-library .lb-hist-column { display:flex; flex:1; flex-direction:column; align-items:center; min-width:0; height:auto; padding:0; border:0; border-radius:2px; background:transparent; box-shadow:none; color:inherit; }
 .letterboxd-library button.lb-hist-column:hover { background:var(--background-modifier-hover); }
 .letterboxd-library .lb-hist-count { color:var(--text-faint); font-size:10px; line-height:16px; font-variant-numeric:tabular-nums; }
 .letterboxd-library .lb-hist-track { display:flex; align-items:flex-end; width:100%; flex:1; min-height:0; border-bottom:1px solid var(--background-modifier-border); }
@@ -122,3 +122,14 @@
   .letterboxd-library .lb-highlight { flex-wrap:wrap; gap:6px; }
   .letterboxd-library .lb-chart-panel, .letterboxd-library .lb-facts-panel { padding:12px; }
 }
+.letterboxd-library .lb-watchlist .lb-columns, .letterboxd-library .lb-watchlist .lb-film { grid-template-columns:minmax(0,1fr) 56px; }
+.letterboxd-library .lb-watchlist .lb-page-navigation { display:flex; align-items:center; justify-content:center; gap:12px; padding-top:12px; }
+.letterboxd-library .lb-pick-button { display:inline-flex; align-items:center; gap:6px; }
+.letterboxd-library .lb-pick-icon { display:inline-flex; }
+.letterboxd-library .lb-pick-icon svg { width:16px; height:16px; }
+.letterboxd-library .lb-pick { margin:12px 0; padding:10px 12px 2px; border:1px solid var(--interactive-accent); border-radius:var(--radius-m); background:var(--background-secondary); }
+.letterboxd-library .lb-pick-top { display:flex; align-items:center; gap:8px; }
+.letterboxd-library .lb-pick-label { flex:1; color:var(--text-accent); font-size:var(--font-ui-small); font-weight:var(--font-semibold); }
+.letterboxd-library .lb-pick .lb-film { border-bottom:0; }
+.letterboxd-library .lb-facts-panel .lb-pick-button { margin-top:14px; }
+.letterboxd-library .lb-chart-purple .lb-hist-bar { background:var(--color-purple); }

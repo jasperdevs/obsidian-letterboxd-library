@@ -30,7 +30,7 @@ function harness({mobile=false}={}) {
       create: async (p, content) => { assert.ok(!files.has(p)); files.set(p, content); return { path: p }; },
       createFolder: async p => { files.set(p, null); }
     },
-    workspace: { getLeaf: () => ({ openFile: async file => { app.openedFile = file.path; } }) }
+    workspace: { handlers: {}, on(name, handler) { (this.handlers[name] ||= []).push(handler); return { name }; }, getLeaf: () => ({ openFile: async file => { app.openedFile = file.path; } }) }
   };
   class Plugin {
     constructor() { this.app = app; this.saved = null; this.commands = []; }
@@ -41,6 +41,7 @@ function harness({mobile=false}={}) {
     registerMarkdownCodeBlockProcessor(language, callback) { this.processor = callback; }
     addCommand(command) { this.commands.push(command); }
     addRibbonIcon() {}
+    registerEvent(ref) { (this.events ||= []).push(ref); }
   }
   class Child { constructor(el) { this.containerEl = el; } registerDomEvent(el,name,handler) {el.addEventListener(name,handler);} }
   class SettingsTab { constructor(app, plugin) { this.app = app; this.plugin = plugin; this.containerEl = document.createElement('div'); } }
@@ -62,6 +63,7 @@ function harness({mobile=false}={}) {
       const el = this.el.createEl(kind === 'button' ? 'button' : 'input');
       if (kind === 'toggle') el.type = 'checkbox';
       const component = {
+        inputEl: el,
         setValue(value) { if (kind === 'toggle') el.checked = value; else el.value = value; return this; },
         setPlaceholder(value) { el.placeholder = value; return this; },
         setButtonText(value) { el.textContent = value; return this; },
@@ -139,6 +141,115 @@ test('copy uses a fresh snapshot; filters, direction, and resetting work with re
   assert.equal(h.copies.at(-1).split('\n').filter(line=>line && !line.endsWith(':')).length,3);assert.ok(h.requests.filter(u=>u.endsWith('/films/by/date/')).length>=2);
   [...root.querySelectorAll('button')].find(b=>b.textContent==='Reset').click();assert.equal(root.querySelectorAll('.lb-film').length,3);
   assert.equal(root.querySelector('[aria-label="Sort films"]').value,'logged');assert.equal(root.querySelector('[aria-label="Sort direction"]').value,'desc');
+});
+test('routine refresh skips fresh film details and a failed stale fetch keeps saved details', async () => {
+  const h=await loaded(), filmRequests=()=>h.requests.filter(u=>u.startsWith('https://letterboxd.com/film/'));
+  h.requests.length=0;assert.equal(await h.plugin.refresh(),true);assert.equal(filmRequests().length,0);
+  const old='2000-01-01T00:00:00.000Z';for(const f of h.plugin.data.films)f.metadataAt=old;
+  h.routes.delete('https://letterboxd.com/film/alpha/');h.requests.length=0;
+  assert.equal(await h.plugin.refresh(),true);assert.equal(filmRequests().length,3);
+  const alpha=h.plugin.data.films.find(f=>f.path==='/film/alpha/'),beta=h.plugin.data.films.find(f=>f.path==='/film/beta/');
+  assert.equal(alpha.metadataAt,old);assert.equal(alpha.runtime,90);assert.notEqual(beta.metadataAt,old);
+});
+test('stale film details refresh in small batches instead of all at once', async () => {
+  const h=harness();await h.plugin.onload();await h.plugin.saveSettings({username:'reader_one'});
+  const items=Array.from({length:40},(_,i)=>[`film-${i}`,`Film ${i}`,2000+i,null]);
+  h.routes.set('https://letterboxd.com/reader_one/films/by/date/',{status:200,text:list(items,40)});
+  for(const [slug] of items)h.routes.set(`https://letterboxd.com/film/${slug}/`,metadata(90));
+  assert.equal(await h.plugin.refresh(),true);
+  for(const f of h.plugin.data.films)f.metadataAt='2000-01-01T00:00:00.000Z';
+  h.requests.length=0;assert.equal(await h.plugin.refresh(),true);
+  assert.equal(h.requests.filter(u=>u.startsWith('https://letterboxd.com/film/')).length,30);
+});
+test('watched list pages load in parallel', async () => {
+  const h=harness();await h.plugin.onload();await h.plugin.saveSettings({username:'reader_one'});
+  const base='https://letterboxd.com/reader_one/films/by/date/',page=n=>[[`a${n}`,`A${n}`,2000,null],[`b${n}`,`B${n}`,2001,null]];
+  h.routes.set(base,{status:200,text:list(page(1),6,'/reader_one/films/by/date/page/2/')});
+  let release;const gate=new Promise(resolve=>{release=resolve;});
+  h.routes.set(`${base}page/2/`,()=>gate.then(()=>({status:200,text:list(page(2),6,'/reader_one/films/by/date/page/3/')})));
+  h.routes.set(`${base}page/3/`,{status:200,text:list(page(3),6)});
+  for(const n of [1,2,3])for(const [slug] of page(n))h.routes.set(`https://letterboxd.com/film/${slug}/`,metadata(90));
+  const pending=h.plugin.refresh();
+  for(let i=0;i<20 && !h.requests.includes(`${base}page/3/`);i++)await new Promise(resolve=>setTimeout(resolve,0));
+  assert.ok(h.requests.includes(`${base}page/3/`),'page 3 is requested while page 2 is still loading');
+  release();assert.equal(await pending,true);assert.equal(h.plugin.data.films.length,6);
+});
+function watchlistPage(items, count, next) {
+  return list(items, count, next).replace(/<h1 class="section-heading">.*?<\/h1>/, `<h1 class="section-heading">Reader wants to see <span class="js-watchlist-count">${count}&nbsp;titles</span></h1>`);
+}
+test('public watchlist loads with the library, shows its own tab and copies in added order', async () => {
+  const h=harness();await h.plugin.onload();await h.plugin.saveSettings({username:'reader_one'});setupRoutes(h);
+  h.routes.set('https://letterboxd.com/reader_one/watchlist/',{status:200,text:watchlistPage([['gamma','Gamma',1999,null],['delta','Delta',2010,null]],3,'/reader_one/watchlist/page/2/')});
+  h.routes.set('https://letterboxd.com/reader_one/watchlist/page/2/',{status:200,text:watchlistPage([['alpha','Alpha',2020,null]],3)});
+  h.routes.set('https://letterboxd.com/film/gamma/',metadata(95));h.routes.set('https://letterboxd.com/film/delta/',metadata(20));
+  assert.equal(await h.plugin.refresh(),true);
+  assert.equal(h.plugin.activeWatchlist().map(f=>f.title).join(),'Gamma,Delta,Alpha');
+  assert.equal(h.plugin.activeWatchlist()[1].runtime,20);
+  assert.equal(h.requests.filter(u=>u==='https://letterboxd.com/film/alpha/').length,1,'library details are reused for watchlist films');
+  const root=h.render();[...root.querySelectorAll('button')].find(b=>b.textContent==='Watchlist').click();
+  assert.deepEqual([...root.querySelectorAll('.lb-watchlist .lb-film-title')].map(a=>a.textContent),['Gamma','Delta','Alpha']);
+  assert.equal(root.querySelectorAll('.lb-watchlist .lb-film .lb-rating').length,3,'watchlist rows show only the Letterboxd average');
+  h.plugin.settings.refreshBeforeCopy=false;await h.plugin.copyWatchlist();
+  assert.equal(h.copies.at(-1),'Gamma (1999)\nDelta (2010)\nAlpha (2020)');
+  h.requests.length=0;assert.equal(await h.plugin.refresh(),true);
+  assert.equal(h.requests.filter(u=>u.startsWith('https://letterboxd.com/film/')).length,0,'known watchlist details are not fetched again');
+});
+test('a private watchlist never blocks the library and keeps the saved watchlist', async () => {
+  const h=await loaded();
+  assert.equal(h.plugin.activeWatchlist().length,0);assert.match(h.plugin.watchlistError,/private/);assert.equal(h.plugin.activeFilms().length,3);
+  h.routes.set('https://letterboxd.com/reader_one/watchlist/',{status:200,text:watchlistPage([['gamma','Gamma',1999,null]],1)});h.routes.set('https://letterboxd.com/film/gamma/',metadata(95));
+  assert.equal(await h.plugin.refresh(),true);assert.equal(h.plugin.activeWatchlist().length,1);
+  h.routes.delete('https://letterboxd.com/reader_one/watchlist/');
+  assert.equal(await h.plugin.refresh(),true);assert.equal(h.plugin.activeWatchlist().length,1);
+});
+test('opening a note that starts with the library moves the cursor out of the block so Live Preview keeps it rendered', async () => {
+  const h=await loaded();let text='```letterboxd-library\n```\n',cursor={line:0,ch:0};
+  const editor={getCursor:()=>cursor,setCursor:c=>{cursor=c;},getValue:()=>text,replaceRange:(value,pos)=>{const lines=text.split('\n');lines[pos.line]+=value;text=lines.join('\n');}};
+  const leaf=mode=>({view:{getViewType:()=>'markdown',getMode:()=>mode,editor}});
+  h.plugin.keepLibraryRendered(leaf('preview'));assert.equal(cursor.line,0,'reading view is left alone');
+  h.plugin.keepLibraryRendered(leaf('source'));assert.equal(cursor.line,2);assert.equal(text,'```letterboxd-library\n```\n');
+  text='Intro\n```letterboxd-library\n```';cursor={line:1,ch:3};
+  h.plugin.keepLibraryRendered(leaf('source'));assert.equal(cursor.line,3);assert.equal(text,'Intro\n```letterboxd-library\n```\n','a line is added only when the block ends the note');
+  cursor={line:0,ch:2};h.plugin.keepLibraryRendered(leaf('source'));assert.equal(cursor.line,0,'a cursor outside the block stays put');
+  assert.ok(h.app.workspace.handlers['file-open']?.length && h.app.workspace.handlers['active-leaf-change']?.length);
+});
+test('watchlist import from the export ZIP or watchlist.csv reuses library details and survives a private live watchlist', async () => {
+  const h=await loaded();
+  h.routes.set('https://boxd.it/W1',metadata(85));
+  const csv='Date,Name,Year,Letterboxd URI\n2026-01-01,Older pick,2001,https://boxd.it/W1\n2026-11-01,Alpha,2020,https://boxd.it/AL\n';
+  assert.equal(await h.plugin.importFile({name:'watchlist.csv',size:csv.length,text:async()=>csv}),true);
+  assert.equal(h.plugin.activeWatchlist().map(f=>f.title).join(),'Alpha,Older pick','newest added first');
+  assert.equal(h.plugin.activeWatchlist()[0].runtime,90,'Alpha details come from the library');
+  assert.equal(h.requests.filter(u=>u==='https://boxd.it/AL').length,0);
+  assert.equal(h.plugin.activeFilms().length,3,'the library is untouched');
+  assert.equal(await h.plugin.refresh(),true);assert.equal(h.plugin.activeWatchlist().length,2);assert.match(h.plugin.watchlistError,/imported/);
+  const root=h.render();[...root.querySelectorAll('button')].find(b=>b.textContent==='Watchlist').click();
+  assert.equal(root.querySelector('.lb-watchlist .lb-status.lb-error'),null,'an imported list is not shown as an error');
+});
+test('pick a movie chooses from the filtered watchlist and can pick again', async () => {
+  const h=harness();await h.plugin.onload();await h.plugin.saveSettings({username:'reader_one'});setupRoutes(h);
+  h.routes.set('https://letterboxd.com/reader_one/watchlist/',{status:200,text:watchlistPage([['gamma','Gamma',1999,null],['delta','Delta',2010,null],['epsilon','Epsilon',2011,null]],3)});
+  h.routes.set('https://letterboxd.com/film/gamma/',metadata(95));h.routes.set('https://letterboxd.com/film/delta/',metadata(20));h.routes.set('https://letterboxd.com/film/epsilon/',metadata(120));
+  assert.equal(await h.plugin.refresh(),true);
+  const root=h.render();[...root.querySelectorAll('button')].find(b=>b.textContent==='Watchlist').click();
+  const type=root.querySelector('[aria-label="Watchlist film type"]');type.value='short';type.dispatchEvent(new h.dom.window.Event('change'));
+  root.querySelector('.lb-pick-button').click();
+  assert.equal(root.querySelector('.lb-pick .lb-film-title').textContent,'Delta','only the short can be picked');
+  type.value='movie';type.dispatchEvent(new h.dom.window.Event('change'));
+  const seen=new Set();for(let i=0;i<20;i++){[...root.querySelectorAll('.lb-pick button')].find(b=>b.textContent==='Pick again').click();seen.add(root.querySelector('.lb-pick .lb-film-title').textContent);}
+  assert.equal([...seen].sort().join(),'Epsilon,Gamma','pick again alternates between the matching movies');
+  root.querySelector('[aria-label="Clear pick"]').click();assert.equal(root.querySelector('.lb-pick'),null);
+});
+test('stats compare your ratings with Letterboxd and summarise the watchlist', async () => {
+  const h=await loaded();
+  const c=h.core.stats(h.plugin.activeFilms()).comparison;
+  assert.equal(c.count,2);assert.equal(c.kindest.title,'Alpha');assert.equal(c.harshest,null);
+  h.routes.set('https://letterboxd.com/reader_one/watchlist/',{status:200,text:watchlistPage([['gamma','Gamma',1999,null]],1)});h.routes.set('https://letterboxd.com/film/gamma/',metadata(95));
+  assert.equal(await h.plugin.refresh(),true);
+  const root=h.render();[...root.querySelectorAll('button')].find(b=>b.textContent==='Stats').click();
+  assert.match(root.textContent,/You vs Letterboxd/);assert.match(root.textContent,/Kindest take/);assert.match(root.textContent,/Watchlist · 1 films/);
+  root.querySelector('.lb-facts-panel .lb-pick-button').click();
+  assert.equal(root.querySelector('.lb-pick .lb-film-title').textContent,'Gamma');
 });
 test('failed second page cannot replace the complete saved library', async () => {
   const h=await loaded(), before=JSON.stringify(h.plugin.data);

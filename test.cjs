@@ -120,7 +120,7 @@ test('extended stats handle missing and empty data without invalid numbers',()=>
 });
 test('fresh installation has no preset username, note location or film data',async()=>{
  const p=new sandbox.module.exports();p.loadData=async()=>null;
- for(const name of ['addSettingTab','registerView','registerMarkdownCodeBlockProcessor','addCommand','addRibbonIcon'])p[name]=()=>{};
+ for(const name of ['addSettingTab','registerView','registerMarkdownCodeBlockProcessor','addCommand','addRibbonIcon','registerEvent'])p[name]=()=>{};p.app={workspace:{on:()=>({})}};
  await p.onload();assert.equal(p.settings.username,'');assert.equal(p.settings.notePath,'Letterboxd.md');assert.equal(p.activeFilms().length,0);
 });
 function clipboardFixture() {

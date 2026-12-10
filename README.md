@@ -50,7 +50,7 @@ Review text is rendered as text, never executable HTML. Copy writes rating secti
 
 ### Library panel and note embed
 
-The desktop side panel works while you write in Live Preview or Source mode. The mobile library opens in a separate tab. The note embed renders in Reading view and Live Preview when the cursor is outside its code block. Source mode displays Markdown source.
+The desktop side panel works while you write in Live Preview or Source mode. When a note that starts with the library block is opened in Live Preview, the cursor is placed below the block so the library stays rendered instead of showing its code. The mobile library opens in a separate tab. The note embed renders in Reading view and Live Preview when the cursor is outside its code block. Source mode displays Markdown source.
 
 Put this block in any note:
 
@@ -72,6 +72,14 @@ Install and enable the plugin through Community plugins on iOS or Android. Impor
 Film rows show the title, release year/runtime, your rating and the Letterboxd average. Dates and text reviews stay inside collapsed **Review** or **Details** sections. Review history is retained for films you have reviewed more than once. Extra ratings and external links are not repeated inside the review text.
 
 Import the complete ZIP to include older reviews. Live refresh can add reviews available in the recent RSS feed; that feed is not a complete review archive. Failed requests preserve saved history.
+
+### Watchlist
+
+The **Watchlist** tab shows the public watchlist of the configured username, newest added first, with posters, runtime and the Letterboxd average. It loads during every refresh alongside the watched list. Search, sort and **Copy** (plain `Title (Year)` lines) work on the complete watchlist. If the watchlist is private or unavailable, the library still refreshes and the last saved watchlist is kept. Film details already known from your library are reused, so only films found nowhere else are fetched.
+
+**Pick a movie** chooses a random film from whatever the search and the All films / Movies / Shorts filter show, so Shorts plus Pick gives you a short. **Pick again** never repeats the film just shown.
+
+A private watchlist can be imported instead: choose the full export ZIP (it includes `watchlist.csv`) or `watchlist.csv` on its own under **Import export**. If the live watchlist is unavailable, the imported one is kept.
 
 ### Copy and export
 
@@ -107,7 +115,7 @@ Assign shortcuts under **Settings → Hotkeys** by searching for **Letterboxd Li
 | --- | --- |
 | Open library | Open the right sidebar on desktop or a library tab on mobile. |
 | Open library note | Open or create the configured note. |
-| Refresh library | Read the public watched list and recent feed. |
+| Refresh library | Read the public watched list, watchlist and recent feed. |
 | Import export | Choose a Letterboxd export ZIP or watched CSV. |
 | Export library as CSV | Choose whether to include reviews and ratings, then save the full library. |
 
@@ -115,8 +123,9 @@ Assign shortcuts under **Settings → Hotkeys** by searching for **Letterboxd Li
 
 - **Library:** small lazy-loaded posters, linked titles, rating columns and native controls.
 - **Reviews:** collapsed text review history, with dates inside details.
-- **Stats:** clickable rating and release-decade charts, runtime, format breakdown, oldest/newest and longest/shortest films.
-- **Import:** watched films, ratings, diary entry dates and text reviews from a Letterboxd ZIP. Watchlists, deleted entries and private profile fields are not saved.
+- **Watchlist:** your public or imported watchlist with search, sort, copy and Pick a movie.
+- **Stats:** clickable rating and release-decade charts, runtime, format breakdown, oldest/newest and longest/shortest films, you vs Letterboxd (your average against the community's, plus your kindest and harshest takes), films logged by year, and watchlist hours with a Pick a movie button.
+- **Import:** watched films, ratings, diary entry dates and text reviews from a Letterboxd ZIP. Deleted entries and private profile fields are not saved; the watchlist comes from refresh.
 - **Copy:** titles and years grouped by your star rating, newest logged first, for movies, shorts or both.
 - **Export:** a complete CSV with optional ratings and review text.
 - **Appearance:** Obsidian fonts and theme colors, light/dark support, optional posters.
@@ -125,11 +134,11 @@ Stats count unique watched films. Runtime adds known film lengths once, without 
 
 ## 11 Network and diagnostics disclosure
 
-- **letterboxd.com:** public watched pages, the recent RSS feed and film metadata. Refresh uses the complete watched list; RSS alone is never treated as the full library.
+- **letterboxd.com:** public watched and watchlist pages, the recent RSS feed and film metadata. Refresh uses the complete watched list; RSS alone is never treated as the full library.
 - **boxd.it:** film and review links supplied in exports, resolving to Letterboxd.
 - **a.ltrbxd.com / s.ltrbxd.com:** optional poster thumbnails, requested only when displayed. Images are requested without a referrer.
 
-No telemetry, analytics, advertisements, server-side processing or background polling. Requests occur during refresh/import or when you use refresh-before-copy. Cached film details and community averages are checked again after seven days.
+No telemetry, analytics, advertisements, server-side processing or background polling. Requests occur during refresh/import or when you use refresh-before-copy. Only new films wait on film details. Cached details and community averages older than 30 days are rechecked in small batches (up to 30 films per refresh), and a failed recheck keeps the saved details.
 
 Imported reviews are stored locally. They are not sent to Letterboxd. Import reads only the ZIP/CSV you choose; export creates a CSV inside the vault. Letterboxd can block automated requests, so ZIP import and cached copying remain available.
 
