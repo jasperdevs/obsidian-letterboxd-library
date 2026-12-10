@@ -6,7 +6,8 @@
 }
 .letterboxd-library .lb-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
 .letterboxd-library .lb-profile { display: inline-flex; align-items: center; gap: 8px; color: var(--text-normal); text-decoration: none; font-weight: var(--font-semibold); }
-.letterboxd-library .lb-logo { display: block; width: 24px; height: 24px; }
+.letterboxd-library .lb-logo { display: inline-flex; align-items: center; justify-content: center; color: var(--text-muted); }
+.letterboxd-library .lb-logo svg { width: 20px; height: 20px; }
 .letterboxd-library .lb-header-actions { display: flex; gap: 4px; }
 .letterboxd-library .lb-header-actions button { width: 30px; height: 30px; padding: 6px; box-shadow: none; }
 .letterboxd-library .lb-stat-label { display: block; margin-top: 3px; color: var(--text-muted); font-size: var(--font-ui-smaller); }
@@ -96,7 +97,6 @@
 .letterboxd-library .lb-review-text { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.6; user-select:text; }
 .letterboxd-library .lb-review-link { display:inline-block; margin-top:8px; color:var(--text-muted); font-size:var(--font-ui-smaller); }
 .lb-side-panel { padding:12px; overflow-y:auto; }
-.letterboxd-library .lb-logo { border-radius:50%; }
 @container (max-width: 540px) {
   .letterboxd-library .lb-tools { display:grid; grid-template-columns:minmax(0,1fr) auto; }
   .letterboxd-library .lb-tools input, .letterboxd-library .lb-tools select[aria-label="Sort films"] { grid-column:1/-1; width:100%; max-width:none; }

@@ -1,6 +1,6 @@
 {
   "name": "obsidian-letterboxd-library",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "private": true,
   "description": "Watched films, ratings and stats for Obsidian.",
   "license": "MIT",

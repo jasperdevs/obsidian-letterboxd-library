@@ -1,11 +1,29 @@
-<p align="center"><img src="assets/logo-small.png" width="80" height="80" alt="Letterboxd Library logo"></p>
+# ![Letterboxd Library](assets/library-feature.png)
 
-# Letterboxd Library
+<p align="center"><img src="assets/logo-small.png" width="72" height="72" alt="Letterboxd Library logo"></p>
 
-Browse your Letterboxd history in Obsidian. Posters, reviews, filters and stats in one local library. Open it beside your writing, or embed it in a note.
+**[Website](https://jasperdevs.github.io/obsidian-letterboxd-library/)** • **[Install in Obsidian](https://obsidian.md/plugins?id=letterboxd-library)** • **[Latest release](https://github.com/jasperdevs/obsidian-letterboxd-library/releases/latest)**
 
-![Browse your Letterboxd library in Obsidian](assets/library-feature.png)
-![Ratings, release decades and runtime statistics](assets/stats-feature.png)
+Turn Obsidian into your film diary: every film you've watched on Letterboxd, your watchlist and your stats in one view.
+Posters and reviews. Watchlist with Pick a movie. Clickable stats. One-click copy. Half-second refresh. Mobile ready.
+
+No password or API key. A public Letterboxd username or your Letterboxd export is all it needs, and everything stays in your vault.
+
+<br/>
+
+![Obsidian Downloads](https://img.shields.io/badge/dynamic/json?logo=obsidian&color=%2316a34a&label=Downloads&query=%24%5B%22letterboxd-library%22%5D.downloads&url=https%3A%2F%2Fraw.githubusercontent.com%2Fobsidianmd%2Fobsidian-releases%2Fmaster%2Fcommunity-plugin-stats.json) ![Obsidian Compatibility](https://img.shields.io/badge/Obsidian-v1.7.2+-16a34a?logo=obsidian&style=flat-square) [![Latest release](https://img.shields.io/github/v/release/jasperdevs/obsidian-letterboxd-library?color=16a34a&label=Release)](https://github.com/jasperdevs/obsidian-letterboxd-library/releases/latest) [![License](https://img.shields.io/github/license/jasperdevs/obsidian-letterboxd-library?color=16a34a)](LICENSE)
+
+[![Checks](https://github.com/jasperdevs/obsidian-letterboxd-library/actions/workflows/check.yml/badge.svg)](https://github.com/jasperdevs/obsidian-letterboxd-library/actions/workflows/check.yml)
+
+<br/>
+
+| Watchlist and Pick a movie | Stats |
+| --- | --- |
+| ![The Watchlist tab with a Tonight's pick card](assets/watchlist-feature.png) | ![The Stats tab with rating and release-decade charts](assets/stats-feature.png) |
+
+<p align="center"><img src="assets/mobile-feature.png" width="760" alt="Library, watchlist and stats on a phone"></p>
+
+Letterboxd Library is an independent project. It is not affiliated with or endorsed by Letterboxd.
 
 ## 1 Installation
 
