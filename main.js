@@ -574,7 +574,7 @@ var { parseDiary, changeDiary, findFilm, renderDiary, today } = require_diary();
 var PAGE_SIZES = [25, 50, 100, 0];
 var pageSize = (value) => PAGE_SIZES.includes(value) ? value : 50;
 var LIBRARY_VIEW = "letterboxd-library-view";
-var DEFAULT_SETTINGS = { username: "", notePath: "Letterboxd.md", showPosters: true, refreshBeforeCopy: true, pageSize: 50, layout: "list", privateDiary: false, diaryPath: "Letterboxd private diary.md" };
+var DEFAULT_SETTINGS = { username: "", notePath: "Letterboxd.md", showPosters: true, refreshBeforeCopy: true, pageSize: 50, layout: "grid", privateDiary: false, diaryPath: "Letterboxd private diary.md" };
 var REQUEST_CONCURRENCY = 6;
 var METADATA_MAX_AGE = 30 * 864e5;
 var STALE_PER_REFRESH = 30;

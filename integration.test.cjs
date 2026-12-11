@@ -36,7 +36,7 @@ function harness({mobile=false}={}) {
     workspace: { handlers: {}, onLayoutReady: callback => callback(), on(name, handler) { (this.handlers[name] ||= []).push(handler); return { name }; }, getLeaf: () => ({ openFile: async file => { app.openedFile = file.path; } }) }
   };
   class Plugin {
-    constructor() { this.app = app; this.saved = null; this.commands = []; }
+    constructor() { this.app = app; this.saved = { settings: { layout: 'list' } }; this.commands = []; }
     async loadData() { return this.saved; }
     async saveData(data) { this.saved = JSON.parse(JSON.stringify(data)); }
     registerView(type,creator) { this.viewFactory=creator; }
@@ -420,6 +420,9 @@ test('changes to the diary note outside the plugin appear, and renaming the note
   assert.equal(h.plugin.diaryEntries({title:'Beta',year:2021,path:'/film/beta/'})[0].text,'From my phone');
   for(const handler of h.app.vault.handlers.rename)handler({path:'Films/Diary.md'},DIARY);await settle();
   assert.equal(h.plugin.settings.diaryPath,'Films/Diary.md');
+});
+test('the grid is the default layout',async()=>{
+  const h=harness();h.plugin.saved=null;await h.plugin.onload();assert.equal(h.plugin.settings.layout,'grid');
 });
 test('grid view shows posters in both tabs, opens a film and is remembered',async()=>{
   const h=await loaded();await h.plugin.saveSettings({privateDiary:true});const root=h.render();

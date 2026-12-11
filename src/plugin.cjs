@@ -4,7 +4,7 @@ const { parseDiary, changeDiary, findFilm, renderDiary, today } = require('./dia
 const PAGE_SIZES = [25, 50, 100, 0];
 const pageSize = value => PAGE_SIZES.includes(value) ? value : 50;
 const LIBRARY_VIEW = 'letterboxd-library-view';
-const DEFAULT_SETTINGS = { username: '', notePath: 'Letterboxd.md', showPosters: true, refreshBeforeCopy: true, pageSize: 50, layout: 'list', privateDiary: false, diaryPath: 'Letterboxd private diary.md' };
+const DEFAULT_SETTINGS = { username: '', notePath: 'Letterboxd.md', showPosters: true, refreshBeforeCopy: true, pageSize: 50, layout: 'grid', privateDiary: false, diaryPath: 'Letterboxd private diary.md' };
 const REQUEST_CONCURRENCY = 6;
 const METADATA_MAX_AGE = 30*86400000;
 const STALE_PER_REFRESH = 30;
