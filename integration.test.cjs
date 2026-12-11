@@ -29,6 +29,7 @@ function harness({mobile=false}={}) {
       getAbstractFileByPath: p => files.has(p) ? { path: p } : null,
       create: async (p, content) => { assert.ok(!files.has(p)); files.set(p, content); return { path: p }; },
       createFolder: async p => { files.set(p, null); },
+      getMarkdownFiles: () => [...files].filter(([p,content]) => p.endsWith('.md') && content !== null).map(([p]) => ({ path: p })),
       read: async file => files.get(file.path),
       process: async (file, change) => { files.set(file.path, change(files.get(file.path))); },
       handlers: {}, on(name, handler) { (this.handlers[name] ||= []).push(handler); return { name }; }
@@ -90,7 +91,12 @@ function harness({mobile=false}={}) {
     addItem(callback) { const item = { setTitle(value) { this.title = value; return this; }, onClick(value) { this.action = value; return this; } }; callback(item); this.items.push(item); return this; }
     showAtMouseEvent() {}
   }
-  const api = { Platform: {isMobile:mobile}, Plugin, PluginSettingTab: SettingsTab, Setting, Menu, Modal, ItemView, MarkdownRenderChild: Child,
+  class AbstractInputSuggest {
+    constructor(app,inputEl) {this.inputEl=inputEl;(app.suggests ||= []).push(this);}
+    setValue(value) {this.inputEl.value=value;}
+    close() {}
+  }
+  const api = { Platform: {isMobile:mobile}, AbstractInputSuggest, Plugin, PluginSettingTab: SettingsTab, Setting, Menu, Modal, ItemView, MarkdownRenderChild: Child,
     Notice: class { constructor(message) { notices.push(message); } },
     setIcon: (el, icon) => { el.dataset.icon = icon; },
     requestUrl: async ({ url }) => { requests.push(url); const response = routes.get(url); if (!response) return { status: 403, text: 'blocked' }; return typeof response === 'function' ? response() : response; }
@@ -420,6 +426,23 @@ test('changes to the diary note outside the plugin appear, and renaming the note
   assert.equal(h.plugin.diaryEntries({title:'Beta',year:2021,path:'/film/beta/'})[0].text,'From my phone');
   for(const handler of h.app.vault.handlers.rename)handler({path:'Films/Diary.md'},DIARY);await settle();
   assert.equal(h.plugin.settings.diaryPath,'Films/Diary.md');
+});
+test('note settings suggest vault notes, and the diary can be opened, moved and kept off the library note',async()=>{
+  const h=await loaded();
+  for(const name of ['Films/Diary.md','Journal/Daily.md','Letterboxd.md'])h.files.set(name,'text');
+  h.app.fileManager={renameFile:async(file,path)=>{h.files.set(path,h.files.get(file.path));h.files.delete(file.path);for(const handler of h.app.vault.handlers.rename)handler({path},file.path);}};
+  h.plugin.openSettings();const el=h.app.modal.contentEl;
+  assert.equal(buttonOf(el,'Open diary'),undefined,'diary options stay hidden until it is on');
+  const toggle=[...el.querySelectorAll('input[type=checkbox]')].at(-1);h.app.suggests=[];toggle.checked=true;toggle.dispatchEvent(new h.dom.window.Event('change'));await settle();
+  assert.equal(h.plugin.settings.privateDiary,true);assert.equal(h.app.suggests.length,2);
+  const diary=h.app.suggests[1];assert.deepEqual([...diary.getSuggestions('dia film')],['Films/Diary.md']);assert.equal(diary.getSuggestions('Letterboxd.md').length,3,'the saved path lists every note');
+  await h.plugin.saveDiaryEntry({title:'Beta',year:2021,path:'/film/beta/'},null,{date:'2026-01-01',text:'Mine'});assert.match(h.notices.at(-1),/saved in Letterboxd private diary\.md/);
+  diary.inputEl.value='Secret/Films.md';diary.inputEl.dispatchEvent(new h.dom.window.Event('change'));await settle();
+  assert.equal(h.plugin.settings.diaryPath,'Secret/Films.md');assert.match(h.files.get('Secret/Films.md'),/Mine/);assert.equal(h.files.has(DIARY),false);
+  diary.selectSuggestion('Letterboxd.md');await settle();
+  assert.equal(h.plugin.settings.diaryPath,'Secret/Films.md');assert.equal(diary.inputEl.value,'Secret/Films.md');assert.match(h.notices.at(-1),/shows your library/);
+  diary.selectSuggestion('Films/Diary.md');await settle();assert.equal(h.plugin.settings.diaryPath,'Films/Diary.md');assert.match(h.files.get('Secret/Films.md'),/Mine/);
+  buttonOf(el,'Open diary').click();await settle();assert.equal(h.app.openedFile,'Films/Diary.md');assert.equal(h.app.modal.closed,true);
 });
 test('the grid is the default layout',async()=>{
   const h=harness();h.plugin.saved=null;await h.plugin.onload();assert.equal(h.plugin.settings.layout,'grid');

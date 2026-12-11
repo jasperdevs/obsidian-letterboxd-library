@@ -134,4 +134,4 @@ function renderDiary(parent, block, film, { open = false, note = '' } = {}) {
   draw();
 }
 
-module.exports = { parseDiary, changeDiary, findFilm, renderDiary, today };
+module.exports = { INTRO, parseDiary, changeDiary, findFilm, renderDiary, today };

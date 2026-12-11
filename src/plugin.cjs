@@ -1,6 +1,7 @@
 const { Plugin, PluginSettingTab, Setting, Menu, Modal, ItemView, MarkdownRenderChild, Notice, Platform, requestUrl, setIcon } = require('obsidian');
 const { inflateSync } = require('./inflate.mjs');
-const { parseDiary, changeDiary, findFilm, renderDiary, today } = require('./diary.cjs');
+const { INTRO, parseDiary, changeDiary, findFilm, renderDiary, today } = require('./diary.cjs');
+const NoteSuggest = require('./note-suggest.cjs');
 const PAGE_SIZES = [25, 50, 100, 0];
 const pageSize = value => PAGE_SIZES.includes(value) ? value : 50;
 const LIBRARY_VIEW = 'letterboxd-library-view';
@@ -815,10 +816,11 @@ class LibraryView extends ItemView {
 class LibrarySettings extends PluginSettingTab {
   constructor(app, plugin) { super(app, plugin); this.plugin = plugin; }
   display() {
-    renderSettings(this.containerEl, this.plugin);
+    renderSettings(this.containerEl, this.plugin, () => this.app.setting?.close?.());
   }
 }
-function renderSettings(el, p) {
+// `close` gets the settings out of the way before a note opens behind them.
+function renderSettings(el, p, close) {
     el.empty();
     let draft = p.settings.username;
     const account = new Setting(el).setName('Letterboxd username').setDesc('Public profile used for refresh.');
@@ -828,25 +830,29 @@ function renderSettings(el, p) {
       try { const username = validUsername(draft); await p.saveSettings({ username }); new Notice('Username saved'); }
       catch(error) { new Notice(error.message); }
     }));
-    const noteSetting = (name, desc, key) => new Setting(el).setName(name).setDesc(desc).addText(input => {
-      input.setValue(p.settings[key]);
+    const noteSetting = (name, desc, key, save) => new Setting(el).setName(name).setDesc(desc).addText(input => {
+      input.setPlaceholder('Folder/Note.md').setValue(p.settings[key]);
+      const commit = async () => {
+        try { await save(validNotePath(input.inputEl.value)); } catch(error) { new Notice(error.message); }
+        input.inputEl.value = p.settings[key];
+      };
       // Saved when the field is committed (blur or Enter) instead of rewriting the whole library file on every keystroke.
-      input.inputEl.addEventListener('change', async () => {
-        try {await p.saveSettings({[key]:validNotePath(input.inputEl.value)});} catch { new Notice('Enter a vault-relative Markdown path.'); input.inputEl.value=p.settings[key]; }
-      });
+      input.inputEl.addEventListener('change', commit);
+      new NoteSuggest(p.app, input.inputEl, path => { input.inputEl.value = path; commit(); });
     });
-    noteSetting('Note location', 'Vault-relative Markdown path.', 'notePath');
+    noteSetting('Note location', 'The note that shows your library. Pick one or type a new path.', 'notePath', notePath => p.saveSettings({ notePath }));
     new Setting(el).setName('Refresh before copying').setDesc('Try refreshing first. Use the saved list if Letterboxd is unavailable.').addToggle(toggle => toggle.setValue(p.settings.refreshBeforeCopy).onChange(value => p.saveSettings({ refreshBeforeCopy: value })));
     new Setting(el).setName('Films per page').setDesc('Default page size for the library. Copy, export and stats always use the complete list.').addDropdown(dropdown=>{
       for(const size of PAGE_SIZES)dropdown.addOption(String(size),size ? String(size) : 'All');
       dropdown.setValue(String(pageSize(p.settings.pageSize))).onChange(value=>p.saveSettings({pageSize:pageSize(Number(value))}));
     });
     new Setting(el).setName('Show posters').addToggle(toggle => toggle.setValue(p.settings.showPosters).onChange(value => p.saveSettings({ showPosters: value })));
-    new Setting(el).setName('Private diary').setDesc('Write notes under each film that only you can see. They stay in your vault and are never sent to Letterboxd.').addToggle(toggle => toggle.setValue(p.settings.privateDiary).onChange(value => p.saveSettings({ privateDiary: value })));
-    noteSetting('Private diary note', 'Vault-relative Markdown path where your diary is saved.', 'diaryPath');
+    new Setting(el).setName('Private diary').setDesc('Write notes under each film that only you can see. They stay in your vault and are never sent to Letterboxd.').addToggle(toggle => toggle.setValue(p.settings.privateDiary).onChange(async value => { await p.saveSettings({ privateDiary: value }); renderSettings(el, p, close); }));
+    if(p.settings.privateDiary)noteSetting('Private diary note', 'The note your diary is saved in. Pick one or type a new path to move it.', 'diaryPath', path => p.setDiaryPath(path))
+      .addButton(button => button.setButtonText('Open diary').onClick(() => { close(); p.openDiary(); }));
     new Setting(el).setName('Import export').setDesc('Letterboxd export ZIP (library and watchlist), watched.csv, or watchlist.csv on its own.').addButton(button => button.setButtonText('Choose file').setDisabled(p.syncing).onClick(() => p.chooseImport()));
     new Setting(el).setName('Export library').setDesc('Save the complete saved list as a CSV file in your vault.').addButton(button => button.setButtonText('Export CSV').setDisabled(!p.activeFilms().length).onClick(() => p.showExportOptions()));
-    new Setting(el).setName('Library').addButton(button => button.setButtonText(Platform.isMobile ? 'Open library' : 'Open side panel').onClick(() => p.openView())).addButton(button => button.setButtonText('Open note').onClick(() => p.openNote()));
+    new Setting(el).setName('Library').addButton(button => button.setButtonText(Platform.isMobile ? 'Open library' : 'Open side panel').onClick(() => { close(); p.openView(); })).addButton(button => button.setButtonText('Open note').onClick(() => { close(); p.openNote(); }));
 }
 module.exports = class LetterboxdLibrary extends Plugin {
   async onload() {
@@ -860,6 +866,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
     this.registerMarkdownCodeBlockProcessor('letterboxd-library', (_source,el,ctx) => ctx.addChild(new LibraryBlock(el,this)));
     this.addCommand({ id: 'open-library', name: 'Open library', callback: () => this.openView() });
     this.addCommand({ id: 'open-library-note', name: 'Open library note', callback: () => this.openNote() });
+    this.addCommand({ id: 'open-private-diary', name: 'Open private diary', checkCallback: checking => { if(!this.settings.privateDiary)return false; if(!checking)this.openDiary(); return true; } });
     this.addCommand({ id: 'refresh-library', name: 'Refresh library', callback: () => this.refresh() });
     this.addCommand({ id: 'export-library', name: 'Export library as CSV', callback: () => this.showExportOptions() });
     this.addCommand({ id: 'import-library', name: 'Import export', callback: () => this.chooseImport() });
@@ -907,8 +914,25 @@ module.exports = class LetterboxdLibrary extends Plugin {
     const path = validNotePath(this.settings.diaryPath), file = this.app.vault.getAbstractFileByPath(path);
     const change = markdown => changeDiary(markdown, film, filmUrl(film), previous, next);
     if(file)await this.app.vault.process(file, change);
-    else if(next)await this.createNote(path, change(''));
+    else if(next) { await this.createNote(path, change('')); new Notice(`Private diary saved in ${path}`); }
     await this.loadDiary();
+  }
+  // A new path moves the diary there. An existing note is used as it is.
+  async setDiaryPath(path) {
+    const vault = this.app.vault, old = this.settings.diaryPath, file = vault.getAbstractFileByPath(old);
+    if(path === old)return;
+    if(path === this.settings.notePath)throw new Error('Choose a different note. That one shows your library.');
+    if(file && !vault.getAbstractFileByPath(path)) {
+      await this.createFolders(path);
+      await this.app.fileManager.renameFile(file, path);
+      new Notice(`Private diary moved to ${path}`);
+    } else if(file)new Notice(`New entries will be saved in ${path}. Earlier ones are still in ${old}.`);
+    await this.saveSettings({ diaryPath: path });
+  }
+  async openDiary() {
+    const path = validNotePath(this.settings.diaryPath);
+    const file = this.app.vault.getAbstractFileByPath(path) || await this.createNote(path, `${INTRO}\n`);
+    await this.app.workspace.getLeaf(false).openFile(file);
   }
   redraw() { for(const block of this.blocks) block.render(); }
   // Progress, syncing and copying only change the status line and buttons, so the film list is left in place (and keeps its scroll).
@@ -942,7 +966,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
   openSettings() {
     const modal=new Modal(this.app);
     modal.titleEl.setText('Letterboxd Library');
-    renderSettings(modal.contentEl,this);
+    renderSettings(modal.contentEl,this,()=>modal.close());
     modal.open();
   }
   showExportOptions() {
@@ -997,9 +1021,12 @@ module.exports = class LetterboxdLibrary extends Plugin {
     await this.app.workspace.getLeaf(false).openFile(file, { state: { mode: 'preview' } });
   }
   async createNote(path, content) {
+    await this.createFolders(path);
+    return this.app.vault.create(path, content);
+  }
+  async createFolders(path) {
     const parts = path.split('/'); parts.pop(); let folder = '';
     for(const part of parts) { folder = folder ? `${folder}/${part}` : part; if(!this.app.vault.getAbstractFileByPath(folder)) await this.app.vault.createFolder(folder); }
-    return this.app.vault.create(path, content);
   }
   async fetchPage(path) {
     const username = validUsername(this.settings.username);
