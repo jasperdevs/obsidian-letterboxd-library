@@ -28,9 +28,12 @@ function harness({mobile=false}={}) {
     vault: {
       getAbstractFileByPath: p => files.has(p) ? { path: p } : null,
       create: async (p, content) => { assert.ok(!files.has(p)); files.set(p, content); return { path: p }; },
-      createFolder: async p => { files.set(p, null); }
+      createFolder: async p => { files.set(p, null); },
+      read: async file => files.get(file.path),
+      process: async (file, change) => { files.set(file.path, change(files.get(file.path))); },
+      handlers: {}, on(name, handler) { (this.handlers[name] ||= []).push(handler); return { name }; }
     },
-    workspace: { handlers: {}, on(name, handler) { (this.handlers[name] ||= []).push(handler); return { name }; }, getLeaf: () => ({ openFile: async file => { app.openedFile = file.path; } }) }
+    workspace: { handlers: {}, onLayoutReady: callback => callback(), on(name, handler) { (this.handlers[name] ||= []).push(handler); return { name }; }, getLeaf: () => ({ openFile: async file => { app.openedFile = file.path; } }) }
   };
   class Plugin {
     constructor() { this.app = app; this.saved = null; this.commands = []; }
@@ -128,7 +131,7 @@ test('multi-page refresh reads all watched films, promotes recent logs, and keep
   const h=await loaded(), root=h.render();
   assert.equal(h.plugin.data.films.length,3); assert.equal(root.querySelector('[aria-label="Sort films"]').value,'logged');assert.equal(root.querySelector('[aria-label="Sort direction"]').value,'desc');
   assert.equal(root.querySelector('.lb-film-title').textContent,'Alpha');assert.equal(root.querySelectorAll('.lb-film').length,3);assert.equal(root.querySelector('.lb-overview'),null);
-  assert.equal(root.querySelectorAll('.lb-stat-value').length,0);assert.equal(root.querySelectorAll('.lb-poster img').length,3);assert.equal(root.querySelectorAll('.lb-film-logged').length,1);assert.match(root.querySelector('.lb-film-logged').textContent,/Logged .*2026/);
+  assert.equal(root.querySelectorAll('.lb-stat-value').length,0);assert.equal(root.querySelectorAll('.lb-poster img').length,3);assert.equal(root.querySelectorAll('.lb-film details').length,0,'films without a review have no review section');
   const statsButton=[...root.querySelectorAll('button')].find(b=>b.textContent==='Stats');statsButton.click();
   assert.match(root.textContent,/Collection · 3 films/);assert.equal(root.querySelectorAll('.lb-format-legend').length,1);
   assert.equal(root.querySelectorAll('.lb-chart-panel').length,2);
@@ -362,8 +365,79 @@ test('dates stay inside closed details and reviews do not repeat ratings or exte
   assert.equal(details.querySelectorAll('a').length,0);assert.ok(!details.textContent.includes('View on Letterboxd'));
   assert.equal(row.querySelectorAll('.lb-review-meta').length,1);
 });
+const DIARY='Letterboxd private diary.md';
+const rowOf=(root,title)=>[...root.querySelectorAll('.lb-film')].find(row=>row.textContent.includes(title));
+const buttonOf=(root,text)=>[...root.querySelectorAll('button')].find(b=>b.textContent===text);
+const settle=()=>new Promise(resolve=>setTimeout(resolve,20));
+function write(h,row,text) {
+  const details=row.querySelector('.lb-diary');details.open=true;details.dispatchEvent(new h.dom.window.Event('toggle'));
+  const input=details.querySelector('textarea');input.value=text;input.dispatchEvent(new h.dom.window.Event('input',{bubbles:true}));
+  return details;
+}
+test('the private diary is off by default and, once on, sits under every film next to any review',async()=>{
+  const h=await loaded();h.plugin.data.films.find(f=>f.title==='Alpha').reviews=[{id:'one',text:'Public review',source:'export'}];
+  const root=h.render();assert.equal(root.querySelectorAll('.lb-diary').length,0);
+  await h.plugin.saveSettings({privateDiary:true});
+  assert.equal(root.querySelectorAll('.lb-diary').length,3);
+  assert.deepEqual([...rowOf(root,'Alpha').querySelectorAll('summary')].map(s=>s.textContent),['Review','Private diary']);
+  assert.deepEqual([...rowOf(root,'Beta').querySelectorAll('summary')].map(s=>s.textContent),['Private diary']);
+  assert.equal(h.files.has(DIARY),false,'nothing is written until there is something to save');
+});
+test('private diary entries are saved to a vault note, edited, deleted and never sent or exported',async()=>{
+  const h=await loaded();await h.plugin.saveSettings({privateDiary:true});const root=h.render(),sent=h.requests.length;
+  buttonOf(write(h,rowOf(root,'Beta'),'Watched with Sam.\n\n## Not a heading\n#### 2020-01-01'),'Save').click();await settle();
+  assert.match(h.files.get(DIARY),/## \[Beta \(2021\)\]\(https:\/\/letterboxd\.com\/film\/beta\/\)\n\n#### \d{4}-\d{2}-\d{2}\n\nWatched with Sam\./);
+  let row=rowOf(root,'Beta');assert.equal(row.querySelector('.lb-review-text').textContent,'Watched with Sam.\n\n## Not a heading\n#### 2020-01-01');
+  buttonOf(row,'Edit').click();const edit=row.querySelector('textarea');edit.value='Second thoughts';buttonOf(row,'Save').click();await settle();
+  assert.equal(row.querySelectorAll('.lb-review-text').length,1);assert.equal(row.querySelector('.lb-review-text').textContent,'Second thoughts');
+  await h.plugin.refresh();await h.plugin.saveSettings({showPosters:false});
+  assert.equal(h.plugin.diaryEntries({title:'Beta',year:2021,path:'/film/beta/'}).length,1,'refreshing keeps the diary');
+  assert.ok(!JSON.stringify(h.plugin.saved).includes('Second thoughts'));
+  await h.plugin.exportLibrary({includeReviews:true});assert.ok(![...h.files].some(([path,text])=>path.endsWith('.csv') && text.includes('Second thoughts')));
+  assert.ok(h.requests.slice(sent).every(request=>!JSON.stringify(request).includes('Second')));
+  row=rowOf(root,'Beta');const details=row.querySelector('.lb-diary');details.open=true;details.dispatchEvent(new h.dom.window.Event('toggle'));
+  const del=buttonOf(row,'Delete');del.click();await settle();assert.match(h.files.get(DIARY),/Second thoughts/);del.click();await settle();
+  assert.doesNotMatch(h.files.get(DIARY),/Second thoughts|Beta/);
+});
+test('unsaved private diary text survives a redraw and a failed save',async()=>{
+  const h=await loaded();await h.plugin.saveSettings({privateDiary:true});const root=h.render();
+  write(h,rowOf(root,'Beta'),'Half written');h.plugin.redraw();
+  assert.equal(rowOf(root,'Beta').querySelector('textarea').value,'Half written');
+  h.app.vault.create=async()=>{throw new Error('disk full');};buttonOf(rowOf(root,'Beta'),'Save').click();await settle();
+  assert.match(h.notices.at(-1),/Could not save/);assert.equal(rowOf(root,'Beta').querySelector('textarea').value,'Half written');
+});
+test('private diary notes edited by hand keep their own text and film links that change still match',()=>{
+  const {core}=harness(),film={title:'[REC]',year:2007};
+  const start='---\ntags: [film]\n---\nMy own words.\n\n## [[REC] (2007)](https://boxd.it/abc)\n\nTyped by hand\n\n#### 2026-01-01\n\nOlder\n';
+  const next=core.changeDiary(start,film,'https://letterboxd.com/film/rec/',null,{date:'2026-05-05',text:'Newer'});
+  assert.match(next,/^---\ntags: \[film\]\n---\nMy own words\.\n/);
+  assert.deepEqual(JSON.parse(JSON.stringify(core.parseDiary(next).films)),[{title:'[REC]',year:'2007',url:'https://boxd.it/abc',entries:[{date:null,text:'Typed by hand'},{date:'2026-05-05',text:'Newer'},{date:'2026-01-01',text:'Older'}]}]);
+});
+test('changes to the diary note outside the plugin appear, and renaming the note is followed',async()=>{
+  const h=await loaded();await h.plugin.saveSettings({privateDiary:true});h.render();
+  h.files.set(DIARY,'## [Beta (2021)](https://letterboxd.com/film/beta/)\n\n#### 2026-01-01\n\nFrom my phone\n');
+  for(const handler of h.app.vault.handlers.modify)handler({path:DIARY});await settle();
+  assert.equal(h.plugin.diaryEntries({title:'Beta',year:2021,path:'/film/beta/'})[0].text,'From my phone');
+  for(const handler of h.app.vault.handlers.rename)handler({path:'Films/Diary.md'},DIARY);await settle();
+  assert.equal(h.plugin.settings.diaryPath,'Films/Diary.md');
+});
+test('grid view shows posters in both tabs, opens a film and is remembered',async()=>{
+  const h=await loaded();await h.plugin.saveSettings({privateDiary:true});const root=h.render();
+  root.querySelector('[aria-label="Grid view"]').click();await settle();
+  assert.equal(h.plugin.saved.settings.layout,'grid');assert.equal(root.querySelectorAll('.lb-card').length,3);assert.equal(root.querySelectorAll('.lb-film').length,0);
+  assert.match(root.querySelector('.lb-card img').getAttribute('src'),/-0-150-0-225-crop/);assert.equal(root.querySelector('[aria-label="Grid view"]').getAttribute('aria-pressed'),'true');
+  root.querySelector('.lb-card').click();const modal=h.app.modal.contentEl;
+  assert.match(modal.textContent,/Alpha/);const diary=modal.querySelector('.lb-diary');assert.equal(diary.open,true);
+  const input=diary.querySelector('textarea');input.value='From the grid';buttonOf(diary,'Save').click();await settle();
+  assert.equal(diary.querySelector('.lb-review-text').textContent,'From the grid');
+  assert.deepEqual([...root.querySelectorAll('.lb-card-icon')].map(icon=>icon.hidden),[false,true,true]);
+  h.plugin.data.watchlist={username:'reader_one',films:[{title:'Later',year:2022,path:'/film/later/',average:3.5,addedOrder:0}]};
+  buttonOf(root,'Watchlist').click();assert.equal(root.querySelector('a.lb-card').getAttribute('href'),'https://letterboxd.com/film/later/');
+  root.querySelector('[aria-label="List view"]').click();await settle();assert.equal(root.querySelectorAll('.lb-watchlist .lb-film').length,1);
+});
 test('Live Preview controls do not send mouse or typing events to the note editor',async()=>{
-  const h=await loaded(),root=h.render(),editor=h.document.createElement('div');root.parentNode.replaceChild(editor,root);editor.append(root);
+  const h=await loaded();h.plugin.data.films[0].reviews=[{id:'one',text:'Review',source:'export'}];
+  const root=h.render(),editor=h.document.createElement('div');root.parentNode.replaceChild(editor,root);editor.append(root);
   let mouseEvents=0,typingEvents=0,shortcuts=0;
   editor.addEventListener('mousedown',()=>mouseEvents++);editor.addEventListener('keydown',event=>{if(event.metaKey)shortcuts++;else typingEvents++;});
   const input=root.querySelector('input');input.dispatchEvent(new h.dom.window.MouseEvent('mousedown',{bubbles:true}));input.dispatchEvent(new h.dom.window.KeyboardEvent('keydown',{key:'a',bubbles:true}));

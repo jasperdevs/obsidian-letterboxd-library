@@ -89,13 +89,43 @@
 }
 
 .letterboxd-library .lb-film-logged { color:var(--text-faint); font-size:var(--font-ui-smaller); line-height:1.4; margin-top:2px; }
-.letterboxd-library .lb-reviews { grid-column:1 / -1; margin:2px 0 0 42px; }
+.letterboxd-library .lb-film-sections { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:0 16px; margin:2px 0 0 42px; }
+.letterboxd-library .lb-reviews { min-width:0; }
+.letterboxd-library .lb-reviews[open] { flex:1 0 100%; }
 .letterboxd-library .lb-reviews > summary { width:fit-content; color:var(--text-muted); font-size:var(--font-ui-smaller); cursor:pointer; padding:4px 0; }
 .letterboxd-library .lb-reviews > summary:hover { color:var(--text-normal); }
 .letterboxd-library .lb-review { padding:12px 0; border-top:1px solid var(--background-modifier-border); }
 .letterboxd-library .lb-review-meta { color:var(--text-muted); font-size:var(--font-ui-smaller); margin-bottom:6px; font-variant-numeric:tabular-nums; }
 .letterboxd-library .lb-review-text { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.6; user-select:text; }
 .letterboxd-library .lb-review-link { display:inline-block; margin-top:8px; color:var(--text-muted); font-size:var(--font-ui-smaller); }
+.letterboxd-library .lb-diary > summary { color:var(--text-faint); }
+.letterboxd-library .lb-diary-written > summary { color:var(--text-muted); }
+.letterboxd-library .lb-diary-icon { display:inline-flex; vertical-align:-1px; margin-right:4px; }
+.letterboxd-library .lb-diary-icon svg { width:12px; height:12px; }
+.letterboxd-library .lb-diary-meta, .letterboxd-library .lb-diary-actions { display:flex; align-items:center; gap:8px; }
+.letterboxd-library .lb-diary-meta span { margin-right:auto; }
+.letterboxd-library .lb-diary-meta button { height:auto; padding:2px 6px; background:transparent; box-shadow:none; color:var(--text-muted); font-size:var(--font-ui-smaller); }
+.letterboxd-library .lb-diary-meta button:hover { color:var(--text-normal); background:var(--background-modifier-hover); }
+.letterboxd-library .lb-diary-editor { padding:8px 0; }
+.letterboxd-library .lb-diary-editor textarea { display:block; width:100%; min-height:88px; resize:vertical; font-family:inherit; font-size:var(--font-ui-small); line-height:1.6; }
+.letterboxd-library .lb-diary-actions { margin-top:8px; }
+.letterboxd-library .lb-diary-actions input { margin-right:auto; }
+.letterboxd-library .lb-columns[hidden], .letterboxd-library .lb-card-icon[hidden] { display:none; }
+.letterboxd-library .lb-layout { display:flex; gap:2px; }
+.letterboxd-library .lb-watchlist .lb-layout { margin-left:auto; }
+.letterboxd-library .lb-layout button { width:30px; height:30px; padding:6px; box-shadow:none; }
+.letterboxd-library .lb-layout button[aria-pressed="true"] { color:var(--text-normal); background:var(--background-modifier-hover); }
+.letterboxd-library .lb-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(112px,1fr)); gap:18px 14px; padding-top:4px; }
+.letterboxd-library .lb-grid .lb-empty { grid-column:1 / -1; }
+.letterboxd-library .lb-grid .lb-card { display:block; width:auto; min-width:0; height:auto; padding:0; border:0; background:transparent; box-shadow:none; color:var(--text-normal); text-align:left; text-decoration:none; white-space:normal; cursor:pointer; }
+.letterboxd-library .lb-card-poster { position:relative; display:flex; align-items:center; justify-content:center; aspect-ratio:2 / 3; padding:8px; overflow:hidden; border-radius:var(--radius-m); background:var(--background-secondary); color:var(--text-muted); font-size:var(--font-ui-smaller); line-height:1.4; text-align:center; }
+.letterboxd-library .lb-card-poster img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.letterboxd-library .lb-card:hover .lb-card-poster, .letterboxd-library .lb-card:focus-visible .lb-card-poster { box-shadow:0 0 0 2px var(--interactive-accent); }
+.letterboxd-library .lb-card-title { margin-top:8px; overflow:hidden; line-height:1.4; text-overflow:ellipsis; white-space:nowrap; }
+.letterboxd-library .lb-card-meta { display:flex; align-items:center; gap:6px; margin-top:2px; color:var(--text-muted); font-size:var(--font-ui-smaller); line-height:1.4; font-variant-numeric:tabular-nums; }
+.letterboxd-library .lb-card-icon:not([hidden]) { display:inline-flex; }
+.letterboxd-library .lb-card-icon svg { width:12px; height:12px; }
+.letterboxd-library .lb-card-rating { margin-left:auto; white-space:nowrap; }
 .lb-side-panel { padding:12px; overflow-y:auto; }
 @container (max-width: 540px) {
   .letterboxd-library .lb-tools { display:grid; grid-template-columns:minmax(0,1fr) auto; }
@@ -112,13 +142,15 @@
 .letterboxd-library .lb-pagination select { min-width:60px; max-width:100px; }
 .letterboxd-library .lb-film-title { overflow-wrap:anywhere; }
 .is-mobile .letterboxd-library button, .is-mobile .letterboxd-library select, .is-mobile .letterboxd-library input { min-height:44px; }
-.is-mobile .letterboxd-library .lb-header-actions button { width:44px; }
+.is-mobile .letterboxd-library .lb-header-actions button, .is-mobile .letterboxd-library .lb-layout button { width:44px; }
 .is-mobile .letterboxd-library .lb-reviews > summary { min-height:44px; display:list-item; align-content:center; }
 .is-mobile .lb-side-panel { padding:12px 12px max(16px,env(safe-area-inset-bottom)); }
 @container (max-width: 400px) {
   .letterboxd-library .lb-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
   .letterboxd-library .lb-filters select { width:100%; min-width:0; max-width:none; }
   .letterboxd-library .lb-result-count { margin-left:0; }
+  .letterboxd-library .lb-layout { justify-self:end; }
+  .letterboxd-library .lb-grid { grid-template-columns:repeat(auto-fill,minmax(88px,1fr)); gap:14px 10px; }
   .letterboxd-library .lb-highlight { flex-wrap:wrap; gap:6px; }
   .letterboxd-library .lb-chart-panel, .letterboxd-library .lb-facts-panel { padding:12px; }
 }

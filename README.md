@@ -14,7 +14,7 @@ Your Letterboxd films, watchlist and stats, inside Obsidian.
 
 <img src="assets/watchlist-feature.png" width="49%" alt="Watchlist with Pick a movie"> <img src="assets/stats-feature.png" width="49%" alt="Stats tab">
 
-Posters and reviews • Watchlist with Pick a movie • Clickable stats • One-click copy by rating • CSV export • Mobile ready
+Posters and reviews • List or poster grid • Watchlist with Pick a movie • Private diary • Clickable stats • One-click copy by rating • CSV export • Mobile ready
 
 ## Install
 
@@ -28,7 +28,7 @@ Open it from the film icon in the ribbon, or put a `letterboxd-library` code blo
 
 ## Privacy
 
-No password, API key, telemetry or background polling. Everything stays in your vault.<br>
+No password, API key, telemetry or background polling. Everything stays in your vault, including the optional private diary.<br>
 It only contacts letterboxd.com (and its poster CDN) when you refresh or show posters.
 
 ## Contributing
