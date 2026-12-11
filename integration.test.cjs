@@ -435,7 +435,7 @@ test('note settings suggest vault notes, and the diary can be opened, moved and 
   assert.equal(buttonOf(el,'Open diary'),undefined,'diary options stay hidden until it is on');
   const toggle=[...el.querySelectorAll('input[type=checkbox]')].at(-1);h.app.suggests=[];toggle.checked=true;toggle.dispatchEvent(new h.dom.window.Event('change'));await settle();
   assert.equal(h.plugin.settings.privateDiary,true);assert.equal(h.app.suggests.length,2);
-  const diary=h.app.suggests[1];assert.deepEqual([...diary.getSuggestions('dia film')],['Films/Diary.md']);assert.equal(diary.getSuggestions('Letterboxd.md').length,3,'the saved path lists every note');
+  const diary=h.app.suggests[1];assert.deepEqual([...diary.getSuggestions('dia film')],['Films/Diary.md']);assert.equal(diary.getSuggestions(DIARY).length,3,'the saved path lists every note even before that note exists');
   await h.plugin.saveDiaryEntry({title:'Beta',year:2021,path:'/film/beta/'},null,{date:'2026-01-01',text:'Mine'});assert.match(h.notices.at(-1),/saved in Letterboxd private diary\.md/);
   diary.inputEl.value='Secret/Films.md';diary.inputEl.dispatchEvent(new h.dom.window.Event('change'));await settle();
   assert.equal(h.plugin.settings.diaryPath,'Secret/Films.md');assert.match(h.files.get('Secret/Films.md'),/Mine/);assert.equal(h.files.has(DIARY),false);

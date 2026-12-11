@@ -838,7 +838,7 @@ function renderSettings(el, p, close) {
       };
       // Saved when the field is committed (blur or Enter) instead of rewriting the whole library file on every keystroke.
       input.inputEl.addEventListener('change', commit);
-      new NoteSuggest(p.app, input.inputEl, path => { input.inputEl.value = path; commit(); });
+      new NoteSuggest(p.app, input.inputEl, () => p.settings[key], path => { input.inputEl.value = path; commit(); });
     });
     noteSetting('Note location', 'The note that shows your library. Pick one or type a new path.', 'notePath', notePath => p.saveSettings({ notePath }));
     new Setting(el).setName('Refresh before copying').setDesc('Try refreshing first. Use the saved list if Letterboxd is unavailable.').addToggle(toggle => toggle.setValue(p.settings.refreshBeforeCopy).onChange(value => p.saveSettings({ refreshBeforeCopy: value })));

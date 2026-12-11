@@ -572,14 +572,15 @@ var require_note_suggest = __commonJS({
   "src/note-suggest.cjs"(exports2, module2) {
     var { AbstractInputSuggest } = require("obsidian");
     module2.exports = class NoteSuggest extends AbstractInputSuggest {
-      constructor(app, inputEl, onPick) {
+      constructor(app, inputEl, saved, onPick) {
         super(app, inputEl);
         this.app = app;
+        this.saved = saved;
         this.onPick = onPick;
       }
       getSuggestions(query) {
         const paths = this.app.vault.getMarkdownFiles().map((file) => file.path).sort((a, b) => a.localeCompare(b));
-        if (paths.includes(query)) return paths;
+        if (query === this.saved()) return paths;
         const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
         return paths.filter((path) => words.every((word) => path.toLocaleLowerCase().includes(word)));
       }
@@ -1672,7 +1673,7 @@ function renderSettings(el, p, close) {
       input.inputEl.value = p.settings[key];
     };
     input.inputEl.addEventListener("change", commit);
-    new NoteSuggest(p.app, input.inputEl, (path) => {
+    new NoteSuggest(p.app, input.inputEl, () => p.settings[key], (path) => {
       input.inputEl.value = path;
       commit();
     });
