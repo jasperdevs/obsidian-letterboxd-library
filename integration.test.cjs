@@ -26,6 +26,13 @@ function harness({mobile=false}={}) {
   const notices = [], copies = [], requests = [], routes = new Map(), files = new Map(), menus = [];
   const app = {
     vault: {
+      configDir: '.obsidian',
+      adapter: {
+        exists: async p => files.has(p),
+        read: async p => files.get(p),
+        write: async (p, content) => { files.set(p, content); },
+        process: async (p, update) => { files.set(p, update(files.get(p))); }
+      },
       getAbstractFileByPath: p => files.has(p) ? { path: p } : null,
       create: async (p, content) => { assert.ok(!files.has(p)); files.set(p, content); return { path: p }; },
       createFolder: async p => { files.set(p, null); },
@@ -126,6 +133,65 @@ function setupRoutes(h) {
 async function loaded() {
   const h=harness(); await h.plugin.onload(); await h.plugin.saveSettings({username:'reader_one'}); setupRoutes(h); assert.equal(await h.plugin.refresh(),true); return h;
 }
+
+test('refresh accepts a separate display name and a film with no release year', async () => {
+  const h = harness();
+  await h.plugin.onload();
+  await h.plugin.saveSettings({username:'reader_one', refreshBeforeCopy:false});
+  h.routes.set('https://letterboxd.com/reader_one/films/by/date/', {status:200, text:list([],2) +
+    '<ul class="poster-grid"><li><div data-component-class="LazyPoster" data-target-link="https://letterboxd.com/film/known" data-item-name="Known" data-item-full-display-name="Known (2024)"></div><span class="rating rated-8"></span></li>' +
+    '<li><div data-component-class="LazyPoster" data-item-link="/film/upcoming/" data-item-name="Upcoming"></div></li></ul>'});
+  assert.equal(await h.plugin.refresh(), true);
+  const [known, upcoming] = h.plugin.activeFilms();
+  assert.equal(known.path, '/film/known/');
+  assert.equal(known.year, 2024);
+  assert.equal(known.rating, 4);
+  assert.equal(upcoming.year, null);
+  assert.equal(h.core.stats([upcoming]).decades.length, 0);
+  assert.doesNotMatch(h.core.text([upcoming]), /null|0s/);
+});
+
+test('the watchlist can refresh and render on its own if the watched page cannot be parsed', async () => {
+  const h = harness();
+  await h.plugin.onload();
+  await h.plugin.saveSettings({username:'reader_one'});
+  setupRoutes(h);
+  h.routes.set('https://letterboxd.com/reader_one/films/by/date/', {status:200, text:list([],1) +
+    '<div data-component-class="LazyPoster" data-item-link="https://other.example/film/invalid/" data-item-name="Invalid (2020)"></div>'});
+  h.routes.set('https://letterboxd.com/reader_one/watchlist/', {status:200, text:watchlistPage([['later','Later',2020,null]],1)});
+  assert.equal(await h.plugin.refresh(), false);
+  assert.match(h.plugin.error, /unfamiliar film format/);
+  assert.equal(h.plugin.activeFilms().length, 0);
+  assert.equal(h.plugin.activeWatchlist().length, 1);
+  const root = h.render();
+  [...root.querySelectorAll('.lb-nav button')].find(button => button.textContent === 'Watchlist').click();
+  assert.equal(root.querySelector('.lb-film-title').textContent, 'Later');
+  assert.equal(await h.plugin.copyWatchlist(), true);
+  assert.equal(h.copies.at(-1), 'Later (2020)');
+  assert.doesNotMatch(h.notices.at(-1), /Saved list used/);
+});
+
+test('list history restores removed titles after the plugin data file is lost', async () => {
+  const h = await loaded();
+  h.routes.set('https://letterboxd.com/reader_one/watchlist/', {status:200, text:watchlistPage([['later','Later',2020,null]],1)});
+  assert.equal(await h.plugin.refresh(), true);
+  h.routes.set('https://letterboxd.com/reader_one/films/by/date/', {status:200, text:list([['alpha','Alpha',2020,5]],1)});
+  h.routes.set('https://letterboxd.com/reader_one/watchlist/', {status:200, text:watchlistPage([],0)});
+  assert.equal(await h.plugin.refresh(), true);
+  assert.equal(h.plugin.activeFilms().length, 1);
+  assert.equal(h.plugin.activeWatchlist().length, 0);
+  const restarted = new h.plugin.constructor();
+  restarted.saved = null;
+  await restarted.onload();
+  assert.equal(restarted.activeFilms().length, 0);
+  await restarted.openListHistory();
+  const older = [...h.app.modal.contentEl.querySelectorAll('button')][1];
+  assert.match(older.parentElement.textContent, /3 watched · 1 on watchlist/);
+  await older.onclick();
+  assert.equal(restarted.settings.username,'reader_one');
+  assert.equal(restarted.activeFilms().length, 3);
+  assert.equal(restarted.activeWatchlist()[0].title, 'Later');
+});
 
 test('fresh install opens a generic note and public settings without internal APIs', async () => {
   const h=harness(); await h.plugin.onload(); await h.plugin.openNote(); const root=h.render();

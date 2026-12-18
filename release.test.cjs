@@ -11,7 +11,7 @@ test('release builds from source after every main.js file is removed',()=>{
     fs.cpSync(path.join(__dirname,'src'),path.join(temp,'src'),{recursive:true});
     fs.copyFileSync(path.join(__dirname,'build.mjs'),path.join(temp,'build.mjs'));
     fs.mkdirSync(path.join(temp,'node_modules'));
-    for(const name of ['esbuild','@esbuild'])fs.symlinkSync(path.join(__dirname,'node_modules',name),path.join(temp,'node_modules',name),'dir');
+    for(const name of ['esbuild','@esbuild'])fs.symlinkSync(path.join(__dirname,'node_modules',name),path.join(temp,'node_modules',name),process.platform==='win32' ? 'junction' : 'dir');
     fs.cpSync(path.join(__dirname,'node_modules/fflate'),path.join(temp,'node_modules/fflate'),{recursive:true});
     execFileSync(process.execPath,[path.join(temp,'build.mjs')],{cwd:temp});
     assert.deepEqual(fs.readFileSync(path.join(temp,'main.js')),fs.readFileSync(path.join(__dirname,'main.js')));

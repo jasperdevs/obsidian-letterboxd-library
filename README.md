@@ -26,6 +26,8 @@ Works on desktop, iOS and Android with Obsidian 1.7.2+.
 Enter your Letterboxd username in the plugin settings, or import your Letterboxd export ZIP for full history and reviews.<br>
 Open it from the film icon in the ribbon, or put a `letterboxd-library` code block in any note.
 
+Use the **List history** button to restore an earlier copy of your watched films and watchlist. The plugin keeps up to five snapshots in a separate file in your vault's Obsidian configuration folder, so you can recover a list even if the plugin's data file is lost.
+
 ## Privacy
 
 No password, API key, telemetry or background polling. Everything stays in your vault, including the optional private diary.<br>

@@ -47,7 +47,14 @@ if(process.env.LETTERBOXD_EXPORT) test('real export ZIP imports every watched ro
 });
 function pluginFixture() {
  const Plugin=sandbox.module.exports;
- const p=new Plugin();p.settings={username:'tester',notePath:'Letterboxd.md',showPosters:true};p.data={username:'tester',films:films.map(f=>({...f,metadataAt:new Date().toISOString()})),lastSync:'old'};p.blocks=new Set();p.syncing=false;p.redraw=()=>{};p.saveData=async()=>{};return p;
+ const p=new Plugin();p.settings={username:'tester',notePath:'Letterboxd.md',showPosters:true};p.data={username:'tester',films:films.map(f=>({...f,metadataAt:new Date().toISOString()})),lastSync:'old'};p.blocks=new Set();p.syncing=false;p.redraw=()=>{};p.saveData=async()=>{};
+ const files=new Map();
+ p.app={vault:{configDir:'.obsidian',adapter:{
+  exists:async path=>files.has(path),
+  write:async (path,data)=>files.set(path,data),
+  process:async (path,update)=>files.set(path,update(files.get(path)))
+ }}};
+ return p;
 }
 test('CSV import replaces membership and preserves cached runtimes',async()=>{
  const p=pluginFixture();
