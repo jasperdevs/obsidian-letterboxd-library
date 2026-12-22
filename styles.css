@@ -188,3 +188,4 @@
 @container (max-width: 400px) {
   .letterboxd-library .lb-bestie-choice span { flex-basis:100%; }
 }
+.letterboxd-library .lb-nav[hidden] { display:none; }

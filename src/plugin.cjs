@@ -8,7 +8,9 @@ const { Besties, renderBesties, parseFavorites, parsePeople, combinations } = re
 const PAGE_SIZES = [25, 50, 100, 0];
 const pageSize = value => PAGE_SIZES.includes(value) ? value : 50;
 const LIBRARY_VIEW = 'letterboxd-library-view';
-const DEFAULT_SETTINGS = { username: '', notePath: 'Letterboxd.md', showPosters: true, refreshBeforeCopy: true, pageSize: 50, layout: 'grid', privateDiary: false, diaryPath: 'Letterboxd private diary.md' };
+// Every tab except the library can be turned off: tab, name, setting.
+const OPTIONAL_TABS = [['watchlist','Watchlist','showWatchlist'],['stats','Stats','showStats'],['besties','Besties','showBesties']];
+const DEFAULT_SETTINGS = { showWatchlist: true, showStats: true, showBesties: true, username: '', notePath: 'Letterboxd.md', showPosters: true, refreshBeforeCopy: true, pageSize: 50, layout: 'grid', privateDiary: false, diaryPath: 'Letterboxd private diary.md' };
 const REQUEST_CONCURRENCY = 6;
 const METADATA_MAX_AGE = 30*86400000;
 const STALE_PER_REFRESH = 30;
@@ -539,8 +541,11 @@ class LibraryBlock extends MarkdownRenderChild {
       settingsButton.addEventListener('click', () => p.openSettings());
       return;
     }
+    const tabs = [['library','Library'], ...OPTIONAL_TABS.filter(([,,setting]) => p.settings[setting])];
+    if(!tabs.some(([tab]) => tab === this.tab)) { this.tab = 'library'; this.page = 0; }
     const nav = root.createDiv({ cls: 'lb-nav', attr: { 'aria-label': 'Library views' } });
-    for (const [tab,label] of [['library','Library'],['watchlist','Watchlist'],['stats','Stats'],['besties','Besties']]) {
+    nav.hidden = tabs.length === 1;
+    for (const [tab,label] of tabs) {
       const button = nav.createEl('button', { text: label, attr: { 'aria-pressed': String(this.tab === tab) } });
       button.addEventListener('click', () => { this.tab = tab; this.page = 0; this.drawn = 0; this.render(); if(tab === 'besties')p.besties.open(); });
     }
@@ -634,7 +639,7 @@ class LibraryBlock extends MarkdownRenderChild {
       highlight(writing,'Longest review',extra.longest,`${extra.longestWords} words`);
     }
     const watchlist=this.plugin.activeWatchlist();
-    if(watchlist.length) {
+    if(watchlist.length && this.plugin.settings.showWatchlist) {
       const section=panel.createEl('section',{cls:'lb-facts-panel'});
       section.createDiv({text:`Watchlist · ${watchlist.length} films`,cls:'lb-section-title'});
       const minutes=watchlist.reduce((sum,f)=>sum+(Number.isInteger(f.runtime) && f.runtime>=0 ? f.runtime : 0),0);
@@ -947,6 +952,7 @@ function renderSettings(el, p, close) {
       for(const size of PAGE_SIZES)dropdown.addOption(String(size),size ? String(size) : 'All');
       dropdown.setValue(String(pageSize(p.settings.pageSize))).onChange(value=>p.saveSettings({pageSize:pageSize(Number(value))}));
     });
+    for(const [,label,setting] of OPTIONAL_TABS)new Setting(el).setName(`${label} tab`).addToggle(toggle => toggle.setValue(p.settings[setting]).onChange(value => p.saveSettings({ [setting]: value })));
     new Setting(el).setName('Show posters').addToggle(toggle => toggle.setValue(p.settings.showPosters).onChange(value => p.saveSettings({ showPosters: value })));
     new Setting(el).setName('Private diary').setDesc('Write notes under each film that only you can see. They stay in your vault and are never sent to Letterboxd.').addToggle(toggle => toggle.setValue(p.settings.privateDiary).onChange(async value => { await p.saveSettings({ privateDiary: value }); renderSettings(el, p, close); }));
     if(p.settings.privateDiary)noteSetting('Private diary note', 'The note your diary is saved in. Pick one or type a new path to move it.', 'diaryPath', path => p.setDiaryPath(path))
@@ -1126,7 +1132,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
       if(settings.pageSize!==this.settings.pageSize)for(const block of this.blocks)block.page=0;
       this.settings=settings;
       if(changed.some(key=>['privateDiary','diaryPath'].includes(key)))await this.loadDiary();
-      if(changed.some(key=>['username','showPosters','pageSize','layout','privateDiary'].includes(key)))this.redraw();
+      if(changed.some(key=>['username','showPosters','pageSize','layout','privateDiary',...OPTIONAL_TABS.map(([,,setting]) => setting)].includes(key)))this.redraw();
     });
   }
   commitLibrary(next) {

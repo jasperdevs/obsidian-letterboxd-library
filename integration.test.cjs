@@ -688,3 +688,11 @@ test('stats open the matching films and older libraries load missing directors',
   assert.equal(root.querySelector('input[type=search]').value,'director:"David Lynch"');assert.equal(root.querySelectorAll('.lb-film').length,3);assert.match(root.querySelector('.lb-result-count').textContent,/3 films · director: David Lynch/i);
   h.requests.length=0;await h.plugin.refresh();assert.equal(h.requests.filter(u=>u.includes('/film/')).length,0);
 });
+test('every tab except the library can be turned off in settings',async()=>{
+  const h=await loaded(),root=h.render(),tabs=()=>[...root.querySelectorAll('.lb-nav button')].map(b=>b.textContent).join();
+  assert.equal(tabs(),'Library,Watchlist,Stats,Besties');buttonOf(root,'Stats').click();h.plugin.openSettings();
+  const toggle=async name=>{const box=[...h.app.modal.contentEl.querySelectorAll('div')].find(el=>el.textContent===`${name} tab`).querySelector('input');box.checked=!box.checked;box.dispatchEvent(new h.dom.window.Event('change'));await h.plugin.saveQueue;};
+  await toggle('Stats');assert.equal(tabs(),'Library,Watchlist,Besties');assert.equal(root.querySelectorAll('.lb-film').length,3,'an open tab that is turned off falls back to the library');assert.equal(h.plugin.saved.settings.showStats,false);
+  await toggle('Watchlist');await toggle('Besties');assert.equal(root.querySelector('.lb-nav').hidden,true);
+  await toggle('Stats');assert.equal(tabs(),'Library,Stats');assert.equal(root.querySelector('.lb-nav').hidden,false);
+});
