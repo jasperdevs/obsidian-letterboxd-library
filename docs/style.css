@@ -114,7 +114,7 @@ section { padding: 104px 0; }
 /* Search phrases */
 .phrases { border-top: 1px solid var(--divider); }
 .phrases li { border-bottom: 1px solid var(--divider); }
-.phrases button { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 3fr); gap: 24px; align-items: center; width: 100%; min-height: 96px; padding: 12px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.phrases button { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) 254px; gap: 24px; align-items: center; width: 100%; min-height: 96px; padding: 12px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .phrase { font-size: clamp(20px, 2.3vw, 30px); font-weight: 600; letter-spacing: -.02em; transition: color .15s; }
 .phrases button:hover .phrase { color: var(--green); }
 .phrase-means { color: var(--muted); font-size: 15px; }

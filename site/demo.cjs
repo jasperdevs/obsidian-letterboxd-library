@@ -30,7 +30,7 @@ function sampleLibrary(list) {
   list.forEach((film, i) => {
     if(i%5 === 4) { watchlist.push({ ...film, addedOrder: watchlist.length }); return; }
     time -= chance(film, 'gap')**2*9*864e5;
-    const rating = chance(film, 'unrated') < .08 ? null : Math.min(5, Math.max(.5, Math.round((film.average+.45-chance(film, 'rating')**2*2.1)*2)/2));
+    const rating = chance(film, 'unrated') < .08 ? null : Math.min(5, Math.max(.5, Math.round((film.average-.35+(chance(film, 'rating')+chance(film, 'taste')-1)*1.5)*2)/2));
     films.push({ ...film, rating, loggedDate: new Date(time).toISOString() });
   });
   return { films, watchlist };
