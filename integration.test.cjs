@@ -714,6 +714,30 @@ test('issue 5: films linked by ID refresh, get their details and appear in recen
   const film=h.plugin.activeFilms().find(f=>f.title==='$');
   assert.equal(film.path,'/film/film:30998/');assert.equal(film.runtime,121);assert.equal(film.watched.join(),'2026-10-27');assert.equal(h.core.filmUrl(film),'https://letterboxd.com/film/film:30998/');
 });
+test('issue 4: when Letterboxd blocks the watched list, refresh adds recent logs from the feed and keeps every saved film',async()=>{
+  const item=(slug,title,year,rating,day)=>`<item><guid>letterboxd-watch-${day}</guid><link>https://letterboxd.com/reader_one/film/${slug}/</link><pubDate>${day} Dec 2026 09:00:00 GMT</pubDate><letterboxd:watchedDate>2026-12-${day}</letterboxd:watchedDate><letterboxd:filmTitle>${title}</letterboxd:filmTitle><letterboxd:filmYear>${year}</letterboxd:filmYear>${rating ? `<letterboxd:memberRating>${rating}</letterboxd:memberRating>` : ''}</item>`;
+  const feed=(...items)=>({status:200,text:`<rss xmlns:letterboxd="https://letterboxd.com"><channel>${items.join('')}</channel></rss>`});
+  const watched='https://letterboxd.com/reader_one/films/by/date/',rss='https://letterboxd.com/reader_one/rss/';
+  const h=await loaded();
+  h.plugin.data.films=[...h.plugin.data.films,{title:'Imported',year:2019,path:'https://boxd.it/AbC',runtime:null,loggedDate:'2020-01-01',rating:3,watched:['2020-01-01']},{title:'Old import',year:2018,path:'https://boxd.it/XyZ',runtime:null,loggedDate:'2019-01-01',rating:2}];
+  const before=JSON.stringify(h.plugin.data.films);
+  h.routes.set(watched,{status:403,text:'blocked'});h.routes.set('https://letterboxd.com/film/new-one/',metadata(120));h.routes.set('https://letterboxd.com/film/imported/',metadata(95));
+  h.routes.set(rss,{status:500,text:''});
+  assert.equal(await h.plugin.refresh(),false);assert.match(h.plugin.error,/HTTP 403/);assert.equal(JSON.stringify(h.plugin.data.films),before,'nothing changes when the feed fails too');
+  h.routes.set(rss,feed(item('new-one','New &amp; One',2026,4.5,21),item('alpha','Alpha',2020,'',20),item('imported','Imported',2019,4,19)));
+  assert.equal(await h.plugin.refresh(),true,h.plugin.error);assert.equal(h.plugin.error,'');assert.ok(h.notices.some(n=>/only recently logged films/.test(n)));
+  const films=h.plugin.activeFilms(),film=title=>films.find(f=>f.title===title);
+  assert.equal(films.map(f=>f.title).sort().join(),'Alpha,Beta,Imported,New & One,Old import,Short');
+  assert.equal(film('New & One').rating,4.5);assert.equal(film('New & One').runtime,120);assert.equal(film('New & One').year,2026);
+  assert.equal(film('Alpha').rating,5,'a log without a rating keeps the saved one');assert.equal(film('Alpha').watched.join(),'2026-12-20');
+  assert.equal(film('Imported').path,'/film/imported/');assert.equal(film('Imported').rating,4);assert.equal(film('Imported').watched.join(),'2026-12-19,2020-01-01');
+  assert.equal(film('Old import').rating,2);assert.equal(film('Beta').runtime,100);
+  assert.equal(h.core.filterFilms(films,{sort:'logged',direction:'desc'}).slice(0,3).map(f=>f.title).join(),'New & One,Alpha,Imported');
+  assert.equal(await h.plugin.refresh(),true);assert.equal(h.plugin.activeFilms().length,6,'refreshing again adds nothing twice');
+  const empty=harness();await empty.plugin.onload();await empty.plugin.saveSettings({username:'reader_one'});setupRoutes(empty);
+  empty.routes.set(watched,{status:403,text:'blocked'});empty.routes.set(rss,feed(item('new-one','New',2026,4,21)));
+  assert.equal(await empty.plugin.refresh(),false,'a feed is never shown as a whole library');assert.match(empty.plugin.error,/HTTP 403/);assert.equal(empty.plugin.activeFilms().length,0);
+});
 test('issue 5: one unreadable poster is skipped and reported, and a changed page still keeps the saved list',async()=>{
   const h=await loaded(),url='https://letterboxd.com/reader_one/films/by/date/',page=(good,bad)=>({status:200,text:list([],good.length+bad)+`<ul class="poster-grid">${good.map(([slug,title])=>poster(`/film/${slug}/`,`${title} (2020)`)).join('')}${poster('/somewhere/else/','Odd (2020)').repeat(bad)}</ul>`});
   h.routes.set(url,page([['alpha','Alpha'],['beta','Beta']],1));

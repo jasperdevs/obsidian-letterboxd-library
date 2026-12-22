@@ -433,7 +433,8 @@ function parseRecentLogs(xml) {
       const rating=ratingText ? Number(ratingText) : null;
       const url=validReviewUrl(link);
       const review=text && url ? {id:url,url,date:date.toISOString(),watchedDate:releaseDate(item.getElementsByTagName('letterboxd:watchedDate')[0]?.textContent),rating:Number.isFinite(rating) && rating>=.5 && rating<=5 ? rating : null,text,source:'rss'} : null;
-      entries.push({path:`/film/${match[1]}/`,loggedDate:date.toISOString(),watchedDate:releaseDate(item.getElementsByTagName('letterboxd:watchedDate')[0]?.textContent),review});
+      const year=Number(item.getElementsByTagName('letterboxd:filmYear')[0]?.textContent);
+      entries.push({path:`/film/${match[1]}/`,title:item.getElementsByTagName('letterboxd:filmTitle')[0]?.textContent.trim() || '',year:year || null,rating:Number.isFinite(rating) && rating>=.5 && rating<=5 ? rating : null,loggedDate:date.toISOString(),watchedDate:releaseDate(item.getElementsByTagName('letterboxd:watchedDate')[0]?.textContent),review});
     }
   }
   return entries;
@@ -1263,7 +1264,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
     const listPath = new RegExp(`^/${username}/(?:films/(?:by/date/)?|watchlist/)(?:page/\\d+/)?$`);
     if(!FILM_PATH.test(path) && (!username || !listPath.test(path) && path!==`/${username}/rss/`)) throw new Error('Unexpected Letterboxd URL.');
     const response = await requestUrl({ url: `https://letterboxd.com${path}`, throw: false });
-    if(response.status === 403) throw new Error(`Letterboxd blocked this refresh (HTTP 403). ${Platform.isMobile ? 'This happens on some phones. Import your Letterboxd export ZIP here, or refresh on a computer and sync your vault.' : 'Import your Letterboxd export or try again later.'}`);
+    if(response.status === 403) throw Object.assign(new Error(`Letterboxd blocked this refresh (HTTP 403). ${Platform.isMobile ? 'This happens on some phones. Import your Letterboxd export ZIP here, or refresh on a computer and sync your vault.' : 'Import your Letterboxd export or try again later.'}`), { blocked: true });
     if(response.status !== 200) throw new Error(`Letterboxd returned HTTP ${response.status}. Import an export or try again later.`);
     return response.text;
   }
@@ -1304,6 +1305,15 @@ module.exports = class LetterboxdLibrary extends Plugin {
     }
     if(!finished())throw new Error(incomplete);
     return found;
+  }
+  // The saved library with recently logged films first, in the shape listFilms returns.
+  addRecent(recent) {
+    const saved = filterFilms(this.activeFilms(), { sort: 'logged', direction: 'desc' }), logged = new Map();
+    for(const { path, title, year, rating } of recent)if(title && !logged.has(path))logged.set(path, { title, year, path, runtime: null, ...(rating ? { rating } : {}) });
+    const imported = matchByTitle([...logged.values()], saved.filter(film => film.path.startsWith('https://boxd.it/')));
+    const replaced = new Set([...logged.values()].map(imported));
+    for(const film of saved)if(!logged.has(film.path) && !replaced.has(film))logged.set(film.path, { ...film });
+    return logged;
   }
   async metadata(film) {
     const url = filmUrl(film);
@@ -1474,8 +1484,11 @@ module.exports = class LetterboxdLibrary extends Plugin {
       // The watchlist loads alongside the library; a private or missing watchlist never blocks the library.
       const watchlistPages = this.listFilms(`/${username}/watchlist/`).catch(error => error);
       let watchedError;
-      const found = await this.listFilms(`/${username}/films/by/date/`).catch(error => { watchedError = error; return null; });
+      let found = await this.listFilms(`/${username}/films/by/date/`).catch(error => { watchedError = error; return null; });
       const recent = await rss;
+      // Letterboxd can block the watched list while its RSS feed still works, so a saved library is brought up to date from the feed.
+      const recentOnly = Boolean(watchedError?.blocked && this.activeFilms().length && recent.some(entry => entry.title));
+      if(recentOnly) { found = this.addRecent(recent); watchedError = null; }
       const recentByFilm=new Map(),recentReviews=new Map();
       for(const entry of recent) {if(!recentByFilm.has(entry.path))recentByFilm.set(entry.path,entry);if(entry.review)recentReviews.set(entry.path,mergeReviews(recentReviews.get(entry.path) || [],[entry.review]));}
       const liveOrder=found ? [...found.keys()] : [];
@@ -1525,6 +1538,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
         throw watchedError;
       }
       if(this.unloaded || !await this.commitLibrary(library()))return false;
+      if(recentOnly)new Notice('Letterboxd blocked your full film list, so only recently logged films were updated.');
       new Notice(`Updated ${films.length} films${watchlist ? ` · ${watchlist.films.length} on watchlist` : ''}${failed ? ` · ${failed} without film details` : ''}${found.skipped ? ` · ${found.skipped} could not be read` : ''}`);
       return true;
     } catch(error) { this.error = error.message || 'Refresh failed.'; new Notice(this.error); return false; }
