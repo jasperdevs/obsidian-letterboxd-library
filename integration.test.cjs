@@ -659,25 +659,24 @@ test('long lists are drawn in batches while scrolling and keep their length on r
   scroll();assert.equal(rows(),250);assert.equal(observers.at(-1).targets.length,0);assert.equal(new Set([...root.querySelectorAll('.lb-film-title')].map(el=>el.textContent)).size,250);
   const search=root.querySelector('input[type=search]');search.value='Film';search.dispatchEvent(new h.dom.window.Event('input'));assert.equal(rows(),100);
 });
-test('besties finds people by shared favorites, compares ratings and survives refreshes',async()=>{
-  const h=await loaded(),url=p=>`https://letterboxd.com${p}`,person=(user,name)=>`<div class="person-summary"><a class="avatar" href="/${user}/"><img src="https://a.ltrbxd.com/avtr-0-80-0-80-crop.jpg"></a><h3><a href="/${user}/" class="name">${name}<span class="badge">Patron</span></a></h3></div>`;
-  const page=text=>({status:200,text});
-  h.routes.set(url('/reader_one/'),page(`<section id="favourites">${[['alpha','Alpha'],['beta','Beta'],['gamma','Gamma']].map(([s,t])=>`<div data-item-link="/film/${s}/" data-item-name="${t} (2020)"></div>`).join('')}</section>`));
+test('besties groups people by how many favorites they share',async()=>{
+  const h=await loaded(),url=p=>`https://letterboxd.com${p}`,page=text=>({status:200,text});
+  const person=(user,name)=>`<div class="person-summary"><a class="avatar" href="/${user}/"><img src="https://a.ltrbxd.com/avtr-0-80-0-80-crop.jpg"></a><h3><a href="/${user}/" class="name">${name}<span class="badge">Patron</span></a></h3></div>`;
   const search=(...slugs)=>url(`/s/search/members/${slugs.map(s=>`fan:${s}`).join('+')}/`);
-  h.routes.set(search('alpha','beta','gamma'),page(person('reader_one','Me')));h.routes.set(search('alpha','beta'),page(person('twin','<b>Twin</b>')+person('reader_one','Me')));
-  h.routes.set(search('beta','gamma'),page(person('twin','Twin')));h.routes.set(search('alpha','gamma'),page(''));
-  h.routes.set(url('/reader_one/following/'),page(person('pal','Pal')));
-  const root=h.render();buttonOf(root,'Besties').click();h.requests.length=0;assert.equal(h.requests.length,0);
+  const root=h.render();buttonOf(root,'Besties').click();await settle();
+  assert.match(root.querySelector('.lb-error').textContent,/HTTP 403/);
+  h.routes.set(url('/reader_one/'),page(`<section id="favourites">${[['alpha','Alpha'],['beta','Beta'],['gamma','Gamma']].map(([s,t])=>`<div data-item-link="/film/${s}/" data-item-name="${t} (2020)"></div>`).join('')}</section>`));
+  const me=person('reader_one','Me');
+  h.routes.set(search('alpha','beta','gamma'),page(me));h.routes.set(search('alpha','beta'),page(person('twin','&lt;b&gt;Twin')+me));h.routes.set(search('beta','gamma'),page(''));h.routes.set(search('alpha','gamma'),page(''));
+  h.routes.set(search('alpha'),page(person('twin','Twin')+person('solo','Solo')));h.routes.set(search('beta'),page(me));h.routes.set(search('gamma'),page(''));
   buttonOf(root,'Find besties').click();await settle();await settle();
-  assert.equal(h.plugin.besties.error,'');assert.match(root.textContent,/3 of 3: Alpha, Beta, Gamma/);assert.doesNotMatch(root.textContent,/Me·|Patron/);assert.match(root.textContent,/Pal/);
-  h.routes.set(url('/pal/films/'),page(list([['alpha','Alpha',2020,5],['fresh','Fresh',2022,5]],2)));
-  root.querySelector('[aria-label="Compare with Pal"]').click();await settle();await settle();
-  assert.equal(h.plugin.saved.besties.taste.pal.common,1);assert.match(root.textContent,/Fresh \(2022\)Pal/);
-  root.querySelector('[aria-label="Your match with Pal"]').click();assert.match(h.app.modal.contentEl.textContent,/Too few shared ratings/);
-  assert.equal(await h.plugin.refresh(),true);assert.equal(h.plugin.saved.besties.friends.length,1,'a refresh keeps saved besties');
-  root.querySelector('[aria-label="Compare with Twin"]').click();await settle();assert.match(root.querySelector('.lb-error').textContent,/Could not read Twin/);
+  const people=()=>[...root.querySelectorAll('.lb-person')].map(el=>el.textContent),pressed=()=>root.querySelector('.lb-bestie-choice [aria-pressed="true"]').textContent;
+  assert.equal(root.querySelector('.lb-error'),null);assert.equal(pressed(),'2','starts on the closest matches');assert.deepEqual(people(),['<b>TwinAlpha, Beta']);
+  buttonOf(root,'1').click();assert.deepEqual(people(),['SoloAlpha']);buttonOf(root,'3').click();assert.deepEqual(people(),[]);assert.match(root.textContent,/Nobody found with all 3/);
+  assert.equal(await h.plugin.refresh(),true);assert.equal(h.plugin.saved.besties.people.length,2,'a refresh keeps saved besties');
+  h.requests.length=0;buttonOf(root,'Library').click();buttonOf(root,'Besties').click();await settle();assert.equal(h.requests.length,0,'looked up once a day');
   await assert.rejects(h.plugin.fetchPublic('/pal/settings/'),/Unexpected/);
-  h.plugin.settings.username='someone_else';assert.equal(h.plugin.besties.data.friends.length,0,'another account starts empty');
+  h.plugin.settings.username='someone_else';assert.equal(h.plugin.besties.data,null,'another account starts empty');
 });
 test('stats open the matching films and older libraries load missing directors',async()=>{
   const h=await loaded(),root=h.render();

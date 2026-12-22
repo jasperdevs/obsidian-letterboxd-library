@@ -206,7 +206,7 @@ test('logged-date sorting uses complete recorded dates before partial public-pag
  assert.equal(filterFilms(data,{sort:'logged',direction:'desc'}).map(f=>f.title).join(','),'New,Old,Unknown');
  assert.equal(filterFilms(data,{sort:'logged',direction:'asc'}).map(f=>f.title).join(','),'Old,New,Unknown');
 });
-const {searchFilms,insights,topNames,favoriteGroups,compareTaste,sharedRecommendations}=sandbox.module.exports.core;
+const {searchFilms,insights,topNames,combinations}=sandbox.module.exports.core;
 const catalog=[
  {title:'Amélie',year:2001,path:'/film/amelie/',runtime:122,rating:4,directors:['Jean-Pierre Jeunet'],genres:['Romance'],loggedDate:'2025-03-01'},
  {title:'Lost Highway',year:1997,path:'/film/lost-highway/',runtime:134,rating:4.5,directors:['David Lynch'],genres:['Horror'],loggedDate:'2026-10-02T10:00:00.000Z',reviews:[{text:'one two three'}]},
@@ -234,13 +234,6 @@ test('insights count activity, reviews and the names you watch most',()=>{
  assert.equal(topNames([...data.groups.directors],'count')[0].name,'David Lynch');assert.equal(topNames([...data.groups.directors],'rating').length,0,'one rating is not enough to rank a name');
  assert.equal(insights([]).bestDecade,null);
 });
-test('taste matches reward close ratings, stay careful with few films and find what to watch',()=>{
- const film=(i,rating)=>({title:`F${i}`,year:2000,path:`/film/f${i}/`,rating}),mine=Array.from({length:30},(_,i)=>film(i,4));
- const same=compareTaste(mine,mine.map((f,i)=>film(i,4))),far=compareTaste(mine,mine.map((f,i)=>film(i,1))),few=compareTaste(mine,mine.slice(0,5).map((f,i)=>film(i,4)));
- assert.ok(same.match>85);assert.ok(far.match<20);assert.ok(few.match<same.match);assert.equal(compareTaste(mine,[film(1,4)]).match,null);assert.equal(far.clashes.length,5);
- const imported=compareTaste([{title:'F1',year:2000,path:'https://boxd.it/x',rating:3}],[film(1,3),film(90,5),film(91,4.5),film(92,3)],[film(91,null)],[film(91,null)]);
- assert.equal(imported.common,1);assert.equal(imported.recommended.map(f=>f.title).join(),'F91,F90','films on your watchlist come first');assert.equal(imported.togetherCount,1);
- const picks=sharedRecommendations({a:imported,b:{match:90,recommended:[{...film(90),theirs:5}]}},[{username:'a',name:'A'},{username:'b',name:'B'}],f=>f.path==='/film/f91/');
- assert.equal(picks.length,1);assert.equal(picks[0].from.join(),'A,B');
- assert.equal(favoriteGroups([1,2,3,4]).length,11);assert.equal(favoriteGroups([1,2,3,4])[0].length,4);
+test('besties look up every combination of favorites, all four first',()=>{
+ const groups=combinations([1,2,3,4]);assert.equal(groups.length,15);assert.equal(groups[0].length,4);assert.equal(groups.at(-1).length,1);assert.equal(combinations([]).length,0);
 });

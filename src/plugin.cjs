@@ -4,7 +4,7 @@ const { INTRO, parseDiary, changeDiary, findFilm, renderDiary, today } = require
 const NoteSuggest = require('./note-suggest.cjs');
 const { searchFilms } = require('./search.cjs');
 const { insights, topNames, renderGroups } = require('./insights.cjs');
-const { Besties, renderBesties, parseFavorites, parsePeople, favoriteGroups, compareTaste, sharedRecommendations } = require('./besties.cjs');
+const { Besties, renderBesties, parseFavorites, parsePeople, combinations } = require('./besties.cjs');
 const PAGE_SIZES = [25, 50, 100, 0];
 const pageSize = value => PAGE_SIZES.includes(value) ? value : 50;
 const LIBRARY_VIEW = 'letterboxd-library-view';
@@ -542,7 +542,7 @@ class LibraryBlock extends MarkdownRenderChild {
     const nav = root.createDiv({ cls: 'lb-nav', attr: { 'aria-label': 'Library views' } });
     for (const [tab,label] of [['library','Library'],['watchlist','Watchlist'],['stats','Stats'],['besties','Besties']]) {
       const button = nav.createEl('button', { text: label, attr: { 'aria-pressed': String(this.tab === tab) } });
-      button.addEventListener('click', () => { this.tab = tab; this.page = 0; this.drawn = 0; this.render(); });
+      button.addEventListener('click', () => { this.tab = tab; this.page = 0; this.drawn = 0; this.render(); if(tab === 'besties')p.besties.open(); });
     }
     if (this.tab === 'stats') this.renderStats(root, stats(films), insights(select(films)));
     else if (this.tab === 'besties') renderBesties(root, this);
@@ -958,7 +958,7 @@ function renderSettings(el, p, close) {
 }
 module.exports = class LetterboxdLibrary extends Plugin {
   async onload() {
-    this.unloaded=false; this.blocks = new Set(); this.besties = new Besties(this, { parseList, pool, image: url => smallPoster(url, 80, 80) }); this.diary = parseDiary(''); this.diaryDrafts = new Map(); this.syncing = false; this.error = ''; this.progress = '';
+    this.unloaded=false; this.blocks = new Set(); this.besties = new Besties(this, { pool, image: smallPoster }); this.diary = parseDiary(''); this.diaryDrafts = new Map(); this.syncing = false; this.error = ''; this.progress = '';
     const saved = await this.loadData().catch(() => { new Notice('Letterboxd Library data could not be read. Open List history to restore a backup.'); return null; }) || {};
     this.useSaved(saved);
     await this.backUpLists(this.data).catch(() => new Notice('Letterboxd list history could not be saved.'));
@@ -1209,9 +1209,9 @@ module.exports = class LetterboxdLibrary extends Plugin {
       this.data.besties = besties;
     });
   }
-  // Reads other people's public pages, only for the Besties tab and only when asked.
+  // Reads your public profile and Letterboxd's member search, only for the Besties tab.
   async fetchPublic(path) {
-    if(!/^\/[a-z0-9_]{1,40}\/(?:(?:films|watchlist|following)\/(?:page\/\d+\/)?)?$/.test(path) && !/^\/s\/search\/members\/fan:[a-z0-9-]+(?:\+fan:[a-z0-9-]+){1,3}\/$/.test(path))throw new Error('Unexpected Letterboxd URL.');
+    if(!/^\/[a-z0-9_]{1,40}\/$/.test(path) && !/^\/s\/search\/members\/fan:[a-z0-9-]+(?:\+fan:[a-z0-9-]+){0,3}\/$/.test(path))throw new Error('Unexpected Letterboxd URL.');
     const response = await requestUrl({ url: `https://letterboxd.com${path}`, throw: false });
     if(response.status !== 200)throw new Error(`Letterboxd returned HTTP ${response.status}. Try again later.`);
     return response.text;
@@ -1456,4 +1456,4 @@ module.exports = class LetterboxdLibrary extends Plugin {
     finally { this.syncing = false; this.progress = ''; this.redraw(); }
   }
 };
-module.exports.core = { select, text, kind, parseList, parseRuntime, parseCsv, watchedFromZip, zipEntry, exportData, parseMetadata, smallPoster, stats, filterFilms, validUsername, filmUrl, releaseDate, releaseLabel, libraryCsv, parseRecentLogs, LibraryBlock, validNotePath, loggedLabel, validReviewUrl, mergeReviews, reviewHtmlText, LibraryView, parseDiary, changeDiary, searchFilms, insights, topNames, parseFavorites, parsePeople, favoriteGroups, compareTaste, sharedRecommendations };
+module.exports.core = { select, text, kind, parseList, parseRuntime, parseCsv, watchedFromZip, zipEntry, exportData, parseMetadata, smallPoster, stats, filterFilms, validUsername, filmUrl, releaseDate, releaseLabel, libraryCsv, parseRecentLogs, LibraryBlock, validNotePath, loggedLabel, validReviewUrl, mergeReviews, reviewHtmlText, LibraryView, parseDiary, changeDiary, searchFilms, insights, topNames, parseFavorites, parsePeople, combinations };

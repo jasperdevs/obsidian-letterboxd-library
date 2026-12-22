@@ -174,18 +174,17 @@
 .letterboxd-library .lb-name > :not(.lb-name-bar) { position:relative; }
 .letterboxd-library .lb-name-text { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .letterboxd-library .lb-name-count, .letterboxd-library .lb-name-rating { color:var(--text-muted); font-size:var(--font-ui-smaller); font-variant-numeric:tabular-nums; text-align:right; }
-.letterboxd-library .lb-besties-section { margin-bottom:28px; }
-.letterboxd-library .lb-besties-section > .lb-chart-subtitle { margin-bottom:10px; }
-.letterboxd-library .lb-compare-more { margin-bottom:8px; }
-.letterboxd-library .lb-person { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--background-modifier-border); }
-.letterboxd-library .lb-person .lb-film-caption { flex:1; }
-.letterboxd-library .lb-person button { flex-shrink:0; }
 .letterboxd-library .lb-avatar { flex:0 0 36px; width:36px; height:36px; overflow:hidden; border-radius:50%; background:var(--background-secondary); }
 .letterboxd-library .lb-avatar img { display:block; width:100%; height:100%; object-fit:cover; }
-.letterboxd-library .lb-match { font-weight:var(--font-semibold); font-variant-numeric:tabular-nums; }
-.letterboxd-library .lb-taste-title { margin-top:20px; margin-bottom:8px; }
-.letterboxd-library .lb-show-all { margin-top:10px; }
 .letterboxd-library .lb-stats-grid .lb-rating-facts { grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); }
+.letterboxd-library .lb-favorites { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; max-width:400px; padding-top:4px; }
+.letterboxd-library .lb-bestie-choice { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:16px 0 12px; }
+.letterboxd-library .lb-bestie-choice span { margin-right:6px; }
+.letterboxd-library .lb-bestie-choice button { min-width:40px; }
+.letterboxd-library .lb-bestie-choice button[aria-pressed="true"] { background:var(--interactive-accent); color:var(--text-on-accent); }
+.letterboxd-library .lb-bestie-total { margin-bottom:6px; color:var(--text-muted); font-size:var(--font-ui-smaller); }
+.letterboxd-library a.lb-person { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--background-modifier-border); color:var(--text-normal); text-decoration:none; }
+.letterboxd-library a.lb-person:hover { background:var(--background-modifier-hover); }
 @container (max-width: 400px) {
-  .letterboxd-library .lb-besties .lb-highlight { flex-direction:column; align-items:flex-start; flex-wrap:nowrap; }
+  .letterboxd-library .lb-bestie-choice span { flex-basis:100%; }
 }
