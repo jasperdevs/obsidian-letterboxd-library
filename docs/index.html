@@ -14,6 +14,7 @@
 <link rel="preconnect" href="https://rsms.me" crossorigin>
 <link rel="stylesheet" href="https://rsms.me/inter/inter.css">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="plugin.css">
 <link rel="stylesheet" href="demo.css">
 <script>document.documentElement.dataset.theme = localStorage.getItem('theme') || 'dark';</script>
 </head>
@@ -33,9 +34,10 @@
         <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
         <span class="btn-github-text">Star on GitHub</span><span class="star-count" data-stars hidden></span>
       </a>
-      <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch between light and dark theme">
-        <svg class="sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-        <svg class="moon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      <button class="theme-switch" id="theme-switch" type="button" role="switch" aria-checked="false" aria-label="Light theme">
+        <span class="theme-knob"></span>
+        <svg class="moon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        <svg class="sun" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
       </button>
     </div>
   </div>
@@ -45,7 +47,7 @@
 
 <section class="hero">
   <div class="container">
-    <h1 class="hero-title">Your <span class="c-orange">films</span>, <span class="c-green">ratings</span> and <span class="c-blue">reviews</span>. <span class="hero-line">In Obsidian.</span></h1>
+    <h1 class="hero-title"><span class="w">Your</span> <span class="w c-orange">films,</span> <span class="w c-green">ratings</span> <span class="w">and</span> <span class="w c-blue">reviews.</span> <span class="hero-line"><span class="w">In</span> <span class="w">Obsidian.</span></span></h1>
     <div class="hero-row">
       <p class="hero-subtitle">Letterboxd Library keeps your watched films, watchlist and stats in your vault, next to your notes. All it needs is your username or your Letterboxd export.</p>
       <div class="hero-side">
@@ -63,62 +65,40 @@
 
   <div class="container" id="demo">
     <div class="app">
-      <div class="app-bar" aria-hidden="true">
+      <div class="app-bar">
         <i></i><i></i><i></i>
-        <span class="app-tab"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></svg>Letterboxd</span>
+        <span class="app-tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></svg>Letterboxd</span>
+        <button type="button" class="tour-toggle" id="tour-toggle">Pause tour</button>
       </div>
       <div class="app-body">
-        <div class="app-files" aria-hidden="true">
+        <div class="app-files">
           <b>Film vault</b>
           <span class="folder">Films</span>
-          <span class="file on">Letterboxd</span>
-          <span class="file">Reviews in progress</span>
-          <span class="file">Director deep dives</span>
-          <span class="folder shut">Journal</span>
-          <span class="folder shut">Screenwriting</span>
-          <span class="folder shut">Reading</span>
+          <button type="button" class="file on" id="open-library">Letterboxd</button>
+          <button type="button" class="file" id="open-diary">Letterboxd private diary</button>
         </div>
-        <div class="lb" id="lb">
-          <div class="lb-tabs" role="tablist" aria-label="Library demo">
-            <button role="tab" type="button" id="tab-library" data-tab="library" aria-controls="lb-panel" aria-selected="true">Library</button>
-            <button role="tab" type="button" id="tab-watchlist" data-tab="watchlist" aria-controls="lb-panel" aria-selected="false" tabindex="-1">Watchlist</button>
-            <button role="tab" type="button" id="tab-stats" data-tab="stats" aria-controls="lb-panel" aria-selected="false" tabindex="-1">Stats</button>
-          </div>
-          <div id="lb-panel" role="tabpanel" aria-labelledby="tab-library">
-            <div class="lb-tools">
-              <input id="lb-search" type="search" placeholder="Search films" aria-label="Search films" autocomplete="off" spellcheck="false">
-              <select id="lb-sort" aria-label="Sort by"></select>
-              <button type="button" class="lb-button" id="lb-direction">Descending</button>
-              <button type="button" class="lb-button" id="lb-copy">Copy</button>
-              <button type="button" class="lb-button lb-accent" id="lb-pick" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 18h1.4a4 4 0 0 0 3.3-1.7l6.6-8.6A4 4 0 0 1 16.6 6H22"/><path d="m18 2 4 4-4 4M2 6h1.9a4 4 0 0 1 3.3 1.8l.6.9M22 18h-5.4a4 4 0 0 1-3.2-1.6l-.7-.9"/><path d="m18 14 4 4-4 4"/></svg>Pick a movie</button>
-            </div>
-            <div class="lb-status"><span id="lb-count" role="status" aria-live="polite"></span>
-              <span class="lb-layout" role="group" aria-label="Layout">
-                <button type="button" data-layout="list" aria-pressed="false" aria-label="List"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg></button>
-                <button type="button" data-layout="grid" aria-pressed="true" aria-label="Poster grid"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button>
-              </span>
-            </div>
-            <div id="lb-results"><noscript><img src="assets/app-library.png" alt="The library as a poster grid inside an Obsidian note" width="1860" height="1230"></noscript></div>
-          </div>
-        </div>
+        <div class="lb-frame" id="lb"><noscript><img src="assets/app-library.png" alt="The library as a poster grid inside an Obsidian note" width="1860" height="1230"></noscript></div>
       </div>
+      <svg class="tour-cursor" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M5 3l14 8.5-6.3 1.4L9.3 19z"/></svg>
     </div>
-    <p class="app-note">This is a working demo with a few films. Search it, sort it, click a poster.</p>
+    <p class="app-note">This is the real plugin running in your browser.</p>
   </div>
 </section>
+
+<div class="wall" id="wall" aria-hidden="true"></div>
 
 <section class="search-section" id="features">
   <div class="container">
     <div class="section-header">
       <h2 class="section-title">Search the way you <span class="c-green">think</span></h2>
-      <p class="section-subtitle">Mix ratings, decades, runtime, people and genres in one line. Small typos are forgiven. Click one to run it in the demo.</p>
+      <p class="section-subtitle">Mix ratings, decades, runtime, people and genres in one line. Small typos are forgiven. Click a search to run it in the demo.</p>
     </div>
     <ul class="phrases" id="phrases">
       <li><button type="button" data-query="4 stars 90s"><span class="phrase">4 stars 90s</span></button></li>
-      <li><button type="button" data-query="lynch under 2 hours"><span class="phrase">lynch under 2 hours</span></button></li>
+      <li><button type="button" data-query="director:kurosawa over 2 hours"><span class="phrase">director:kurosawa over 2 hours</span></button></li>
       <li><button type="button" data-query="genre:horror before 1980"><span class="phrase">genre:horror before 1980</span></button></li>
       <li><button type="button" data-query="over 4 stars"><span class="phrase">over 4 stars</span></button></li>
-      <li><button type="button" data-query="unrated shorts"><span class="phrase">unrated shorts</span></button></li>
+      <li><button type="button" data-query="unrated 2010s"><span class="phrase">unrated 2010s</span></button></li>
       <li><button type="button" data-query="mullholand drive"><span class="phrase">mullholand drive</span></button></li>
     </ul>
   </div>
@@ -132,12 +112,7 @@
       <p class="section-subtitle">Each result links to their profile. Not for you? Any tab except the library can be turned off.</p>
     </div>
     <div class="besties" id="besties">
-      <div class="besties-films" aria-hidden="true">
-        <img src="assets/posters/eraserhead.webp" alt="" width="320" height="480" loading="lazy">
-        <img src="assets/posters/mulholland-drive.webp" alt="" width="203" height="305" loading="lazy">
-        <img src="assets/posters/run-lola-run.webp" alt="" width="203" height="305" loading="lazy">
-        <img src="assets/posters/some-like-it-hot.webp" alt="" width="203" height="305" loading="lazy">
-      </div>
+      <div class="besties-films" id="besties-films" aria-hidden="true"></div>
       <div class="besties-choice" role="group" aria-label="Favorites in common">
         <span>Favorites in common</span>
         <button type="button" aria-pressed="false">1</button><button type="button" aria-pressed="false">2</button><button type="button" aria-pressed="true">3</button><button type="button" aria-pressed="false">4</button>
@@ -153,9 +128,9 @@
     <figure class="note">
       <figcaption><span>Letterboxd private diary.md</span><span>Example</span></figcaption>
       <div class="note-body">
-        <h3><span class="md">## </span><a href="https://letterboxd.com/film/eraserhead/" target="_blank" rel="noopener">Eraserhead (1977)</a></h3>
+        <h3><span class="md">## </span><a href="https://letterboxd.com/film/stalker/" target="_blank" rel="noopener">Stalker (1979)</a></h3>
         <h4><span class="md">#### </span>2026-12-08</h4>
-        <p>Third time, first time with headphones. The radiator hum never actually stops.</p>
+        <p>Third time, first time with headphones. The water never actually stops.</p>
         <h4><span class="md">#### </span>2024-03-17</h4>
         <p>Watched it alone. Did not sleep.</p>
       </div>
@@ -221,16 +196,6 @@
   </div>
 </section>
 
-<dialog class="film" id="film" aria-labelledby="film-title">
-  <img id="film-poster" alt="" width="320" height="480">
-  <div>
-    <h2 id="film-title"></h2>
-    <p id="film-meta"></p>
-    <dl id="film-facts"></dl>
-    <form method="dialog"><button class="lb-button">Close</button></form>
-  </div>
-</dialog>
-
 <section class="faq" id="faq">
   <div class="container">
     <div class="section-header">
@@ -263,8 +228,7 @@
   </div>
 </footer>
 
-<script src="search.js" defer></script>
-<script src="demo.js" defer></script>
 <script src="site.js" defer></script>
+<script src="demo.js" defer></script>
 </body>
 </html>

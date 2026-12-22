@@ -7,7 +7,7 @@
   "scripts": {
     "test": "node --test test.cjs integration.test.cjs release.test.cjs",
     "check": "npm run build && node --check main.js && npm test",
-    "build": "node build.mjs"
+    "build": "node build.mjs && node site/build.mjs"
   },
   "engines": {
     "node": ">=22.22.2"

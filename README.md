@@ -13,6 +13,7 @@ Your Letterboxd films, watchlist and stats, inside Obsidian.
 ![Letterboxd Library](assets/library-feature.png)
 
 <img src="assets/watchlist-feature.png" width="49%" alt="Watchlist with Pick a movie"> <img src="assets/stats-feature.png" width="49%" alt="Stats tab">
+<img src="assets/besties-feature.png" width="49%" alt="Besties tab"> <img src="assets/mobile-feature.png" width="49%" alt="The library, watchlist and stats on a phone">
 
 Posters and reviews • List or poster grid • Watchlist with Pick a movie • Smart search • Besties • Private diary • Clickable stats • One-click copy by rating • CSV export • Mobile ready
 
