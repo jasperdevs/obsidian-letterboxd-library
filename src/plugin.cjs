@@ -10,6 +10,11 @@ const REQUEST_CONCURRENCY = 6;
 const METADATA_MAX_AGE = 30*86400000;
 const STALE_PER_REFRESH = 30;
 const HISTORY_LIMIT = 5;
+// This many failures in a row means Letterboxd is blocking requests, so asking for the remaining films is pointless.
+const DETAIL_FAILURE_LIMIT = 12;
+// With more films than this to look up, the list is saved and shown before their details load.
+const EARLY_SAVE_SIZE = 25;
+const LIST_BATCH = 100;
 const listMembership = ({account, username, films, watchlist}) => JSON.stringify([
   account, username, films.map(film => film.path).sort(),
   watchlist?.username, watchlist?.films.map(film => film.path).sort()
@@ -41,6 +46,14 @@ const LOCALE_ORDER = new Intl.Collator();
 const codeOrder = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const LINE = f => f.year == null ? f.title : `${f.title} (${f.year})`;
 const filmKey = f => `${f.title}\u0000${f.year}`;
+// Films by title and year, with null where several films share both and a match would be a guess.
+function uniqueByTitle(films) {
+  const byTitle = new Map();
+  for(const film of films) { const key = filmKey(film); byTitle.set(key, byTitle.has(key) ? null : film); }
+  return byTitle;
+}
+// Dates are ISO text, with or without a time, so the later one also sorts later.
+const laterDate = (a, b) => (a || '') > (b || '') ? a : b || null;
 const detailFields = ({ runtime, releaseDate, poster, average, metadataAt }) => ({ runtime, releaseDate, poster, average, metadataAt });
 const kind = f => Number.isInteger(f.runtime) && f.runtime >= 0 ? (f.runtime <= 40 ? 'short' : 'movie') : 'unknown';
 // Saved film lists are replaced, never edited in place, so the deduplicated title order can be reused per list.
@@ -439,7 +452,7 @@ class LibraryBlock extends MarkdownRenderChild {
     });
     this.plugin.blocks.add(this);this.render();
   }
-  onunload() { this.plugin.blocks.delete(this); }
+  onunload() { this.listObserver?.disconnect(); this.plugin.blocks.delete(this); }
   updateStatus() {
     const p = this.plugin, root = this.containerEl, header = root.querySelector('.lb-header');
     if(!header) { this.render(); return; }
@@ -466,8 +479,40 @@ class LibraryBlock extends MarkdownRenderChild {
   }
   // Redraws the private diary sections on screen without touching the rest of the list.
   updateDiary() { for(const draw of this.diarySections)draw(); }
+  // Rebuilds everything, then puts the cursor back in the field being typed in.
   render() {
+    const root = this.containerEl, active = root.ownerDocument.activeElement;
+    const label = active !== root && root.contains(active) ? active.getAttribute('aria-label') : null;
+    const { selectionStart, selectionEnd } = label ? active : {};
+    this.build();
+    const field = label && [...root.querySelectorAll('[aria-label]')].find(el => el.getAttribute('aria-label') === label);
+    if(!field)return;
+    field.focus({ preventScroll: true });
+    if(typeof selectionStart === 'number')field.setSelectionRange(selectionStart, selectionEnd);
+  }
+  // Draws the first films and adds the rest while scrolling, so "All" stays fast with thousands of films.
+  // `keep` redraws as many as were already on screen, which holds the scroll position.
+  fillList(list, films, add, keep) {
+    this.listObserver?.disconnect(); this.listObserver = null;
+    const Observer = list.ownerDocument.defaultView?.IntersectionObserver;
+    let drawn = 0;
+    const more = count => {
+      const end = Math.min(films.length, drawn+count);
+      while(drawn < end)add(films[drawn++]);
+      this.drawn = drawn;
+      if(drawn === films.length)return;
+      // One film before the end loads the next batch early; the last one covers jumping straight to the bottom.
+      this.listObserver.observe(list.children[drawn-30]); this.listObserver.observe(list.lastElementChild);
+    };
+    if(Observer)this.listObserver = new Observer(entries => {
+      if(!entries.some(entry => entry.isIntersecting))return;
+      this.listObserver.disconnect(); more(LIST_BATCH);
+    });
+    more(Observer ? Math.max(LIST_BATCH, keep ? this.drawn || 0 : 0) : films.length);
+  }
+  build() {
     const p = this.plugin, root = this.containerEl;
+    this.listObserver?.disconnect();
     root.empty(); root.addClass('letterboxd-library'); this.diarySections = [];
     const films = p.activeFilms();
     const header = root.createDiv({ cls: 'lb-header' });
@@ -489,7 +534,7 @@ class LibraryBlock extends MarkdownRenderChild {
     const nav = root.createDiv({ cls: 'lb-nav', attr: { 'aria-label': 'Library views' } });
     for (const [tab,label] of [['library','Library'],['watchlist','Watchlist'],['stats','Stats']]) {
       const button = nav.createEl('button', { text: label, attr: { 'aria-pressed': String(this.tab === tab) } });
-      button.addEventListener('click', () => { this.tab = tab; this.page = 0; this.render(); });
+      button.addEventListener('click', () => { this.tab = tab; this.page = 0; this.drawn = 0; this.render(); });
     }
     if (this.tab === 'stats') this.renderStats(root, stats(films));
     else if (this.tab === 'watchlist') this.renderWatchlist(root, p.activeWatchlist());
@@ -628,7 +673,7 @@ class LibraryBlock extends MarkdownRenderChild {
     const pageSelect=pageLabel.createEl('select',{attr:{'aria-label':'Go to page'}});
     const totalLabel=pageLabel.createSpan();
     const next=navigation.createEl('button',{text:'Next',attr:{'aria-label':'Next page'}});
-    const draw = () => {
+    const draw = keep => {
       list.empty(); this.diarySections = [];
       const filtered = filterFilms(films,{category:this.filter,query:this.query,ratingFilter:this.ratingFilter,decade:this.decade,sort:this.sort,direction:this.direction});
       resultCount.textContent=`${filtered.length} ${filtered.length===1?'film':'films'}`;
@@ -642,7 +687,7 @@ class LibraryBlock extends MarkdownRenderChild {
       previous.disabled=this.page===0;next.disabled=this.page===pages-1;
       if(pageSelect.options.length!==pages){pageSelect.empty();for(let i=0;i<pages;i++)pageSelect.createEl('option',{value:String(i),text:String(i+1)});}
       pageSelect.value=String(this.page);totalLabel.textContent=`of ${pages}`;
-      for (const film of visible) if(grid)this.filmCard(list, film, true); else this.filmRow(list, film, true);
+      this.fillList(list, visible, film => grid ? this.filmCard(list, film, true) : this.filmRow(list, film, true), keep);
     };
     const changePage=value=>{this.page=value;draw();(grid ? filters : heading).scrollIntoView?.({block:'start'});};
     previous.addEventListener('click',()=>changePage(this.page-1));
@@ -655,7 +700,7 @@ class LibraryBlock extends MarkdownRenderChild {
     direction.addEventListener('change',()=>{this.direction=direction.value;this.page=0;draw();});
     rated.addEventListener('change',()=>{this.ratingFilter=rated.value;this.page=0;draw();});
     decade.addEventListener('change',()=>{this.decade=decade.value;this.page=0;draw();});
-    draw();
+    draw(true);
   }
   columnHeading(root) {
     const heading = root.createDiv({ cls: 'lb-columns' });
@@ -803,7 +848,7 @@ class LibraryBlock extends MarkdownRenderChild {
     };
     pickButton.addEventListener('click', pick);
     drawPick();
-    const draw = () => {
+    const draw = keep => {
       list.empty();
       const filtered = current();
       const size = pageSize(p.settings.pageSize), pages = size ? Math.max(1, Math.ceil(filtered.length/size)) : 1;
@@ -811,7 +856,7 @@ class LibraryBlock extends MarkdownRenderChild {
       const start = size ? this.page*size : 0, visible = size ? filtered.slice(start, start+size) : filtered;
       count.textContent = `${filtered.length} ${filtered.length===1 ? 'film' : 'films'} to watch`;
       if(!filtered.length)list.createDiv({ text: 'No films found.', cls: 'lb-empty' });
-      for(const film of visible)if(grid)this.filmCard(list, film, false); else this.filmRow(list, film, false);
+      this.fillList(list, visible, film => grid ? this.filmCard(list, film, false) : this.filmRow(list, film, false), keep);
       navigation.hidden = pages === 1; previous.disabled = this.page === 0; next.disabled = this.page === pages-1;
       position.textContent = `Page ${this.page+1} of ${pages}`;
     };
@@ -822,7 +867,7 @@ class LibraryBlock extends MarkdownRenderChild {
     sort.addEventListener('change', () => { this.watchSort = sort.value; this.page = 0; draw(); });
     direction.addEventListener('change', () => { this.watchDirection = direction.value; this.page = 0; draw(); });
     type.addEventListener('change', () => { this.watchType = type.value; this.page = 0; draw(); });
-    draw();
+    draw(true);
   }
 }
 class LibraryView extends ItemView {
@@ -886,9 +931,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
   async onload() {
     this.unloaded=false; this.blocks = new Set(); this.diary = parseDiary(''); this.diaryDrafts = new Map(); this.syncing = false; this.error = ''; this.progress = '';
     const saved = await this.loadData().catch(() => { new Notice('Letterboxd Library data could not be read. Open List history to restore a backup.'); return null; }) || {};
-    this.settings = { ...DEFAULT_SETTINGS, ...saved.settings };
-    this.settings.pageSize=pageSize(this.settings.pageSize);
-    this.data = { lastSync: null, username: '', ...saved, films: Array.isArray(saved.films) ? saved.films : [] };
+    this.useSaved(saved);
     await this.backUpLists(this.data).catch(() => new Notice('Letterboxd list history could not be saved.'));
     this.addSettingTab(new LibrarySettings(this.app, this));
     this.registerView(LIBRARY_VIEW,leaf=>new LibraryView(leaf,this));
@@ -910,6 +953,21 @@ module.exports = class LetterboxdLibrary extends Plugin {
     this.app.workspace.onLayoutReady(() => this.loadDiary());
   }
   onunload() { this.unloaded=true; this.importInput?.remove(); }
+  useSaved(saved) {
+    this.settings = { ...DEFAULT_SETTINGS, ...saved.settings };
+    this.settings.pageSize=pageSize(this.settings.pageSize);
+    this.data = { lastSync: null, username: '', ...saved, films: Array.isArray(saved.films) ? saved.films : [] };
+  }
+  // Obsidian calls this when sync replaces the data file. Without it, the next save here would undo the other device's changes.
+  onExternalSettingsChange() {
+    return this.enqueueSave(async () => {
+      const saved = await this.loadData().catch(() => null);
+      if(!saved || this.unloaded)return;
+      this.useSaved(saved);
+      await this.loadDiary();
+      this.redraw();
+    });
+  }
   // A note that starts with the library block opens with the cursor inside it, and Live Preview then shows the raw code.
   // When a note opens or is focused, a cursor sitting inside the block is moved to the line below so the library stays rendered.
   keepLibraryRendered(leaf) {
@@ -1164,6 +1222,27 @@ module.exports = class LetterboxdLibrary extends Plugin {
     if(response.status !== 200)throw new Error(`Letterboxd returned HTTP ${response.status}.`);
     return parseMetadata(response.text);
   }
+  // Loads details into the given films. Returns how many still have none; the next refresh tries those again.
+  async loadDetails(films, label) {
+    let done = 0, failedInRow = 0;
+    await pool(films, REQUEST_CONCURRENCY, async film => {
+      if(this.unloaded || failedInRow >= DETAIL_FAILURE_LIMIT)return;
+      try {
+        Object.assign(film, await this.metadata(film));
+        if(film.year == null && film.releaseDate)film.year = Number(film.releaseDate.slice(0,4));
+        failedInRow = 0;
+      } catch { failedInRow++; }
+      done++; if(label && done%10===0) { this.progress = `${label} ${done}/${films.length}`; this.updateStatus(); }
+    });
+    return films.filter(film => !film.metadataAt).length;
+  }
+  // Saves and shows copies of the lists, because the originals are still being filled in.
+  async commitEarly(next) {
+    const copy = films => films.map(film => ({ ...film }));
+    const saved = await this.commitLibrary({ ...next, films: copy(next.films), ...(next.watchlist ? { watchlist: { ...next.watchlist, films: copy(next.watchlist.films) } } : {}) });
+    if(saved)this.redraw();
+    return saved;
+  }
   async importFile(file) {
     if(this.syncing)return;
     this.syncing = true; this.error = ''; this.progress = 'Importing…'; this.updateStatus();
@@ -1183,26 +1262,29 @@ module.exports = class LetterboxdLibrary extends Plugin {
       const username = imported.username || this.settings.username;
       if(!username)throw new Error('Set a username in settings or import the full export ZIP.');
       const sameAccount = this.data.username === username;
-      const cache = new Map((sameAccount ? this.data.films : []).map(f => [`${f.title}\u0000${f.year}`,f]));
+      const savedFilms = sameAccount ? this.data.films : [];
+      const cache = new Map(savedFilms.map(f => [filmUrl(f), f])), byTitle = uniqueByTitle(savedFilms), incoming = uniqueByTitle(imported.films);
       const films = imported.films.map(f => {
-        const previous = cache.get(`${f.title}\u0000${f.year}`);
-        return { ...previous, ...f, path: previous?.path || f.path, runtime: previous?.runtime ?? f.runtime };
+        const previous = cache.get(filmUrl(f)) || (incoming.get(filmKey(f)) === f ? byTitle.get(filmKey(f)) : null);
+        if(!previous)return f;
+        // An export can be older than the last refresh, so newer log dates and reviews are kept.
+        return { ...previous, ...f, path: previous.path, runtime: previous.runtime ?? f.runtime, loggedOrder: previous.loggedOrder ?? null,
+          loggedDate: laterDate(previous.loggedDate, f.loggedDate), reviews: mergeReviews(previous.reviews || [], f.reviews || []) };
       });
-      let missing = 0, done = 0;
-      const queue = films.filter(film => !film.metadataAt || !film.releaseDate);
-      await pool(queue, REQUEST_CONCURRENCY, async film => {
-        if(this.unloaded)return;
-        try { Object.assign(film, await this.metadata(film)); } catch { missing++; }
-        done++; if(done%10===0) { this.progress = `Loading film details… ${done}/${queue.length}`; this.updateStatus(); }
-      });
-      if(this.unloaded)return false;
       let watchlist;
       if(imported.watchlist) {
-        missing += await this.watchlistDetails(imported.watchlist, films);
+        this.useKnownDetails(imported.watchlist, films);
         watchlist = { username, films: imported.watchlist, lastSync: new Date().toISOString(), imported: true };
       }
-      const settings = { ...this.settings, username };
-      const next = { films: select(films), username, settings, lastSync: new Date().toISOString(), ...(watchlist ? { watchlist } : {}) };
+      const library = () => ({ films: select(films), username, lastSync: new Date().toISOString(), ...(watchlist ? { watchlist } : {}) });
+      const queue = films.filter(film => !film.metadataAt || !film.releaseDate);
+      if(queue.length > EARLY_SAVE_SIZE && !await this.commitEarly(library()))return false;
+      await this.loadDetails(queue, 'Loading film details…');
+      if(this.unloaded)return false;
+      let missing = films.filter(film => !film.metadataAt).length;
+      if(watchlist)missing += await this.watchlistDetails(watchlist.films, films);
+      // select() remembers its result per list, so the finished films go in as a new list.
+      const next = { ...library(), films: select([...films]) };
       if(this.unloaded)return false;
       if(!await this.commitLibrary(next))return false;
       new Notice(`Imported ${next.films.length} films${watchlist ? ` · ${watchlist.films.length} on watchlist` : ''}${missing ? ` · ${missing} without film details` : ''}`);
@@ -1225,19 +1307,15 @@ module.exports = class LetterboxdLibrary extends Plugin {
     } catch(error) { new Notice('Could not copy titles.'); return false; }
     finally { this.copying = false; this.updateStatus(); }
   }
-  // Fills watchlist rows from known library or watchlist details, fetching only the rest. Returns how many could not be loaded.
-  async watchlistDetails(items, library) {
+  useKnownDetails(items, library) {
     const known = new Map();
     for(const f of [...this.activeWatchlist(), ...library])if(f.metadataAt) { known.set(f.path, f); known.set(filmKey(f), f); }
-    const queue = [];
-    for(const item of items) { const found = known.get(item.path) || known.get(filmKey(item)); if(found)Object.assign(item, detailFields(found)); else queue.push(item); }
-    let missing = 0, done = 0;
-    await pool(queue, REQUEST_CONCURRENCY, async item => {
-      if(this.unloaded)return;
-      try { Object.assign(item, await this.metadata(item)); } catch { missing++; }
-      done++; if(done%10===0) { this.progress = `Loading watchlist details… ${done}/${queue.length}`; this.updateStatus(); }
-    });
-    return missing;
+    for(const item of items) { const found = known.get(item.path) || known.get(filmKey(item)); if(found)Object.assign(item, detailFields(found)); }
+  }
+  // Fills watchlist rows from known library or watchlist details, fetching only the rest. Returns how many could not be loaded.
+  watchlistDetails(items, library) {
+    this.useKnownDetails(items, library);
+    return this.loadDetails(items.filter(item => !item.metadataAt), 'Loading watchlist details…');
   }
   commitWatchlist(watchlist) {
     return this.enqueueSave(async()=>{
@@ -1291,9 +1369,11 @@ module.exports = class LetterboxdLibrary extends Plugin {
       const ordered=[...recentByFilm.keys()].filter(path=>found?.has(path)).concat(liveOrder.filter(path=>!recentByFilm.has(path)));
       const ranks=new Map(ordered.map((path,index)=>[path,index]));
       for(const film of found?.values() || []) {film.loggedOrder=ranks.get(film.path);const entry=recentByFilm.get(film.path);if(entry)film.loggedDate=entry.loggedDate;}
-      const cache = new Map(this.activeFilms().map(f => [f.path,f]));
+      const cache = new Map(this.activeFilms().map(f => [filmUrl(f),f]));
+      // Imported films have boxd.it short links, so they are matched to their film page by title and year.
+      const imported = uniqueByTitle(this.activeFilms().filter(f => f.path.startsWith('https://boxd.it/'))), live = uniqueByTitle(found?.values() || []);
       const films = found ? [...found.values()].map(f => {
-        const old = cache.get(f.path);
+        const old = cache.get(filmUrl(f)) || (live.get(filmKey(f)) === f ? imported.get(filmKey(f)) : null);
         return { ...old, ...f, year: f.year ?? old?.year ?? null, runtime: old?.runtime ?? f.runtime, reviews:mergeReviews(old?.reviews || [],recentReviews.get(f.path) || []) };
       }) : this.activeFilms();
       // Only new films block on details; stale averages refresh a few at a time so a weekly refresh never refetches the whole library.
@@ -1312,16 +1392,9 @@ module.exports = class LetterboxdLibrary extends Plugin {
         missing.push(...items.filter(item => !item.metadataAt && (!found || !libraryByPath.has(item.path))));
         watchlist = { username: this.settings.username, films: items, lastSync: new Date().toISOString() };
       } else this.watchlistError = watchlist?.imported ? 'Showing your imported watchlist. The live watchlist is private or unavailable.' : `Watchlist unavailable. It may be private.${watchlistFound?.message ? ' ' + watchlistFound.message : ''}`;
-      const queue = [...missing, ...stale];
-      let done = 0, failed = 0;
-      await pool(queue, REQUEST_CONCURRENCY, async film => {
-        if(this.unloaded)return;
-        try {
-          Object.assign(film, await this.metadata(film));
-          if(film.year == null && film.releaseDate)film.year = Number(film.releaseDate.slice(0,4));
-        } catch { if(!film.metadataAt)failed++; }
-        done++; if(done%10===0 && missing.length) { this.progress = `Loading film details… ${done}/${queue.length}`; this.updateStatus(); }
-      });
+      const library = () => ({ films, username: this.settings.username, lastSync: new Date().toISOString(), watchlist });
+      if(found && missing.length > EARLY_SAVE_SIZE && !await this.commitEarly(library()))return false;
+      const failed = await this.loadDetails([...missing, ...stale], missing.length ? 'Loading film details…' : '');
       if(watchlistFound instanceof Map)for(const item of watchlist.films) {
         const watched = libraryByPath.get(item.path);
         if(watched?.metadataAt) { Object.assign(item, detailFields(watched)); item.year ??= watched.year; }
@@ -1330,9 +1403,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
         if(watchlistFound instanceof Map && await this.commitWatchlist(watchlist))new Notice(`Updated ${watchlist.films.length} watchlist titles`);
         throw watchedError;
       }
-      const next = { films, username: this.settings.username, settings: this.settings, lastSync: new Date().toISOString(), watchlist };
-      if(this.unloaded)return false;
-      if(!await this.commitLibrary(next))return false;
+      if(this.unloaded || !await this.commitLibrary(library()))return false;
       new Notice(`Updated ${films.length} films${watchlist ? ` · ${watchlist.films.length} on watchlist` : ''}${failed ? ` · ${failed} without film details` : ''}`);
       return true;
     } catch(error) { this.error = error.message || 'Refresh failed.'; new Notice(this.error); return false; }

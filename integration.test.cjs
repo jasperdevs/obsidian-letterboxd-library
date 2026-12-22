@@ -603,3 +603,59 @@ test('mobile public refresh and attached file picker use browser APIs and keep a
   input.dispatchEvent(new h.dom.window.Event('cancel'));assert.equal(input.isConnected,false);
   h.plugin.chooseImport();h.plugin.onunload();assert.equal(h.document.querySelector('input[type=file]'),null);
 });
+test('refreshing after an import keeps imported reviews, log dates and details',async()=>{
+  const h=harness();await h.plugin.onload();await h.plugin.saveSettings({username:'reader_two'});
+  h.routes.set('https://boxd.it/A1',metadata(90));h.routes.set('https://boxd.it/B2',metadata(80));
+  const zip=reviewFixture();await h.plugin.importFile({name:'export.zip',size:zip.length,arrayBuffer:async()=>zip});
+  h.routes.set('https://letterboxd.com/reader_two/films/by/date/',{status:200,text:list([['beta','Beta',2021,4],['alpha','Alpha',2020,5]],2)});
+  h.requests.length=0;assert.equal(await h.plugin.refresh(),true);
+  const alpha=h.plugin.activeFilms().find(f=>f.title==='Alpha');
+  assert.equal(alpha.path,'/film/alpha/');assert.equal(alpha.reviews.length,2);assert.equal(alpha.loggedDate,'2026-01-01');assert.equal(alpha.rating,5);assert.equal(alpha.runtime,90);
+  assert.equal(h.requests.filter(u=>u.includes('/film/')).length,0,'details are not fetched twice');
+});
+test('films sharing a title and year are never matched to each other by name',async()=>{
+  const h=harness();await h.plugin.onload();await h.plugin.saveSettings({username:'reader_two'});
+  const csv='Date,Name,Year,Letterboxd URI\n2026-01-01,Twin,2020,https://boxd.it/T1\n2026-02-01,Twin,2020,https://boxd.it/T2\n';
+  const load=()=>h.plugin.importFile({name:'watched.csv',size:csv.length,text:async()=>csv});
+  await load();h.plugin.data.films[0].reviews=[{id:'x',text:'Mine',date:'2026-01-01'}];
+  await load();assert.equal(h.plugin.activeFilms().length,2);
+  h.routes.set('https://letterboxd.com/reader_two/films/by/date/',{status:200,text:list([['twin','Twin',2020,4],['twin-1','Twin',2020,5]],2)});
+  await h.plugin.refresh();assert.equal(h.plugin.activeFilms().length,2);assert.ok(h.plugin.activeFilms().every(f=>!f.reviews.length));
+});
+test('importing an older export keeps newer log dates and reviews',async()=>{
+  const h=await loaded();const alpha=()=>h.plugin.activeFilms().find(f=>f.title==='Alpha');
+  alpha().reviews=[{id:'new',url:'https://letterboxd.com/reader_one/film/alpha/',text:'Written after the export',date:'2026-10-28',source:'rss'}];
+  const zip=exportZip({'watched.csv':'Date,Name,Year,Letterboxd URI\n2019-05-05,Alpha,2020,https://boxd.it/A1\n','reviews.csv':'Date,Name,Year,Letterboxd URI,Rating,Review,Watched Date\n2019-05-05,Alpha,2020,https://boxd.it/rev,4,Old review,2019-05-05\n'});
+  await h.plugin.importFile({name:'export.zip',size:zip.length,arrayBuffer:async()=>zip});
+  assert.equal(h.plugin.error,'');assert.equal(alpha().loggedDate.slice(0,10),'2026-10-28');assert.equal(alpha().reviews.map(r=>r.text).join('|'),'Written after the export|Old review');
+});
+test('a first refresh shows the list before details load and stops asking once Letterboxd blocks it',async()=>{
+  const h=harness();await h.plugin.onload();await h.plugin.saveSettings({username:'reader_one'});const root=h.render();
+  const items=Array.from({length:200},(_,i)=>[`film-${i}`,`Film ${i}`,2000,3]);
+  h.routes.set('https://letterboxd.com/reader_one/films/by/date/',{status:200,text:list(items,200)});
+  let shown=null,saved=null;h.routes.set('https://letterboxd.com/film/film-0/',()=>{shown=root.querySelectorAll('.lb-card,.lb-film').length;saved=h.plugin.saved.films.length;return {status:403,text:''};});
+  h.requests.length=0;assert.equal(await h.plugin.refresh(),true);
+  assert.equal(shown,50);assert.equal(saved,200);assert.ok(h.requests.filter(u=>u.includes('/film/')).length<20);assert.match(h.notices.at(-1),/200 without film details/);
+  for(const [slug] of items)h.routes.set(`https://letterboxd.com/film/${slug}/`,metadata(20));
+  assert.equal(await h.plugin.refresh(),true);assert.equal(h.core.stats(h.plugin.activeFilms()).shorts,200,'the next refresh picks up where it stopped');
+});
+test('a redraw keeps the search field focused with its cursor',async()=>{
+  const h=await loaded(),root=h.render(),search=()=>root.querySelector('input[type=search]');
+  search().focus();search().value='Alp';search().dispatchEvent(new h.dom.window.Event('input'));search().setSelectionRange(1,2);
+  h.plugin.redraw();assert.equal(h.document.activeElement,search());assert.equal(search().value,'Alp');assert.equal(search().selectionStart,1);assert.equal(search().selectionEnd,2);
+});
+test('settings and lists changed by another device replace the copy in memory',async()=>{
+  const h=await loaded(),root=h.render();
+  h.plugin.saved={...h.plugin.saved,films:h.plugin.saved.films.slice(0,1),settings:{...h.plugin.saved.settings,pageSize:25}};
+  await h.plugin.onExternalSettingsChange();assert.equal(root.querySelectorAll('.lb-film').length,1);
+  await h.plugin.saveSettings({showPosters:false});assert.equal(h.plugin.saved.films.length,1);assert.equal(h.plugin.saved.settings.pageSize,25);
+});
+test('long lists are drawn in batches while scrolling and keep their length on redraw',async()=>{
+  const h=await loaded(),observers=[];
+  h.dom.window.IntersectionObserver=class {constructor(callback){this.callback=callback;this.targets=[];observers.push(this);}observe(el){this.targets.push(el);}disconnect(){this.targets=[];}};
+  h.plugin.data.films=Array.from({length:250},(_,i)=>({title:`Film ${i}`,year:2020,path:`/film/film-${i}/`,loggedDate:'2026-01-01'}));h.plugin.settings.pageSize=0;
+  const root=h.render(),rows=()=>root.querySelectorAll('.lb-film').length,scroll=()=>observers.at(-1).callback([{isIntersecting:true}]);
+  assert.equal(rows(),100);scroll();assert.equal(rows(),200);h.plugin.redraw();assert.equal(rows(),200);
+  scroll();assert.equal(rows(),250);assert.equal(observers.at(-1).targets.length,0);assert.equal(new Set([...root.querySelectorAll('.lb-film-title')].map(el=>el.textContent)).size,250);
+  const search=root.querySelector('input[type=search]');search.value='Film';search.dispatchEvent(new h.dom.window.Event('input'));assert.equal(rows(),100);
+});
