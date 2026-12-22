@@ -23,7 +23,7 @@ Works on desktop, iOS and Android with Obsidian 1.7.2+.
 
 ## Use
 
-Enter your Letterboxd username in the plugin settings, or import your Letterboxd export ZIP for full history and reviews.<br>
+Enter your Letterboxd username in the plugin settings, or import your Letterboxd export ZIP for full history, watched dates and reviews. `diary.csv` can also be imported on its own to add watched dates.<br>
 Open it from the film icon in the ribbon, or put a `letterboxd-library` code block in any note.
 
 Search understands phrases such as `4 stars 90s`, `unrated shorts`, `lynch under 2 hours`, `logged 2025` and `genre:horror`, and forgives small typos.

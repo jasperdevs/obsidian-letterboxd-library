@@ -42,11 +42,11 @@ function parseSearch(query, { rating = film => film.rating, now = new Date() } =
     const minutes = Number(amount)*(unit.startsWith('h') ? 60 : 1), least = /^(?:over|above|more|longer|>)/.test(side), equal = side.endsWith('=');
     return { label: `${least ? 'over' : 'under'} ${amount} ${unit.startsWith('h') ? 'h' : 'min'}`, test: film => hasRuntime(film) && (least ? film.runtime > minutes : film.runtime < minutes) || equal && film.runtime === minutes };
   });
-  const logged = (start, label) => ({ label: `logged ${label}`, test: film => String(film.loggedDate || '').startsWith(start) });
-  take(/ (?:logged|watched|seen)(?::| )(?:in )?(\d{4}(?:-\d{2})?)(?= )/g, ([, date]) => logged(date, date));
-  take(/ (?:logged|watched|seen) (this year|last year|this month)(?= )/g, ([, when]) => {
+  const logged = (start, label, verb) => ({ label: `${verb} ${label}`, test: film => (verb !== 'logged' && film.watched?.length ? film.watched : [String(film.loggedDate || '')]).some(date => date.startsWith(start)) });
+  take(/ (logged|watched|seen)(?::| )(?:in )?(\d{4}(?:-\d{2})?)(?= )/g, ([, verb, date]) => logged(date, date, verb));
+  take(/ (logged|watched|seen) (this year|last year|this month)(?= )/g, ([, verb, when]) => {
     const year = now.getFullYear();
-    return logged(when === 'last year' ? String(year-1) : when === 'this year' ? String(year) : `${year}-${String(now.getMonth()+1).padStart(2, '0')}`, when);
+    return logged(when === 'last year' ? String(year-1) : when === 'this year' ? String(year) : `${year}-${String(now.getMonth()+1).padStart(2, '0')}`, when, verb);
   });
   take(/ ((?:18|19|20)\d\d) ?(?:-|–|to) ?((?:18|19|20)\d\d)(?= )/g, ([, a, b]) => ({ label: `${a}–${b}`, test: inYears(Math.min(a, b), Math.max(a, b)) }));
   take(/ (before|after|since) ((?:18|19|20)\d\d)(?= )/g, ([, side, year]) => ({ label: `${side} ${year}`, test: side === 'before' ? inYears(0, year-1) : inYears(side === 'since' ? Number(year) : Number(year)+1, 9999) }));

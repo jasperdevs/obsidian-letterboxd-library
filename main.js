@@ -401,7 +401,8 @@ var init_inflate = __esm({
 var require_diary = __commonJS({
   "src/diary.cjs"(exports2, module2) {
     var { Notice: Notice2, setIcon: setIcon2 } = require("obsidian");
-    var FILM = /^## \[(.+) \((\d*)\)\]\((\S*)\)$/;
+    var FILM = /^## \[(.+) \((\d*|null)\)\]\((\S*)\)$/;
+    var yearText = (film) => film.year == null || film.year === "null" ? "" : String(film.year);
     var ENTRY = /^#### (\d{4}-\d{2}-\d{2})$/;
     var INTRO2 = "Private notes on films, saved by Letterboxd Library. They are never sent to Letterboxd.";
     var isHeading = (line) => FILM.test(line) || ENTRY.test(line);
@@ -418,7 +419,7 @@ var require_diary = __commonJS({
       for (const line of markdown.split(/\r?\n/)) {
         const heading = FILM.exec(line), dated = film && ENTRY.exec(line);
         if (heading) {
-          const [, title, year, url] = heading;
+          const [, title, , url] = heading, year = yearText({ year: heading[2] });
           film = films.find((f) => f.title === title && f.year === year && f.url === url);
           if (!film) films.push(film = { title, year, url, entries: [] });
           entry = null;
@@ -447,12 +448,12 @@ var require_diary = __commonJS({
     }
     function findFilm2(diary, film, url) {
       const isPage = (value) => value.includes("/film/");
-      return diary.films.find((f) => url && f.url === url) || diary.films.find((f) => f.title === film.title && f.year === String(film.year) && !(isPage(f.url) && isPage(url || "")));
+      return diary.films.find((f) => url && f.url === url) || [(f) => f.year === yearText(film), (f) => !f.year || !yearText(film)].map((sameYear) => diary.films.find((f) => f.title === film.title && sameYear(f) && !(isPage(f.url) && isPage(url || "")))).find(Boolean);
     }
     function changeDiary2(markdown, film, url, previous, next) {
       const diary = parseDiary2(markdown.trim() ? markdown : INTRO2);
       let record = findFilm2(diary, film, url);
-      if (!record) diary.films.unshift(record = { title: film.title, year: String(film.year), url: url || "", entries: [] });
+      if (!record) diary.films.unshift(record = { title: film.title, year: yearText(film), url: url || "", entries: [] });
       const index = previous ? record.entries.findIndex((e) => e.date === previous.date && e.text === previous.text) : -1;
       if (index >= 0) record.entries.splice(index, 1);
       if (next) record.entries.push({ date: next.date || null, text: next.text.replace(/\r\n/g, "\n").trim() });
@@ -647,11 +648,11 @@ var require_search = __commonJS({
         const minutes = Number(amount) * (unit.startsWith("h") ? 60 : 1), least = /^(?:over|above|more|longer|>)/.test(side), equal = side.endsWith("=");
         return { label: `${least ? "over" : "under"} ${amount} ${unit.startsWith("h") ? "h" : "min"}`, test: (film) => hasRuntime(film) && (least ? film.runtime > minutes : film.runtime < minutes) || equal && film.runtime === minutes };
       });
-      const logged = (start, label) => ({ label: `logged ${label}`, test: (film) => String(film.loggedDate || "").startsWith(start) });
-      take(/ (?:logged|watched|seen)(?::| )(?:in )?(\d{4}(?:-\d{2})?)(?= )/g, ([, date]) => logged(date, date));
-      take(/ (?:logged|watched|seen) (this year|last year|this month)(?= )/g, ([, when]) => {
+      const logged = (start, label, verb) => ({ label: `${verb} ${label}`, test: (film) => (verb !== "logged" && film.watched?.length ? film.watched : [String(film.loggedDate || "")]).some((date) => date.startsWith(start)) });
+      take(/ (logged|watched|seen)(?::| )(?:in )?(\d{4}(?:-\d{2})?)(?= )/g, ([, verb, date]) => logged(date, date, verb));
+      take(/ (logged|watched|seen) (this year|last year|this month)(?= )/g, ([, verb, when]) => {
         const year = now.getFullYear();
-        return logged(when === "last year" ? String(year - 1) : when === "this year" ? String(year) : `${year}-${String(now.getMonth() + 1).padStart(2, "0")}`, when);
+        return logged(when === "last year" ? String(year - 1) : when === "this year" ? String(year) : `${year}-${String(now.getMonth() + 1).padStart(2, "0")}`, when, verb);
       });
       take(/ ((?:18|19|20)\d\d) ?(?:-|–|to) ?((?:18|19|20)\d\d)(?= )/g, ([, a, b]) => ({ label: `${a}\u2013${b}`, test: inYears(Math.min(a, b), Math.max(a, b)) }));
       take(/ (before|after|since) ((?:18|19|20)\d\d)(?= )/g, ([, side, year]) => ({ label: `${side} ${year}`, test: side === "before" ? inYears(0, year - 1) : inYears(side === "since" ? Number(year) : Number(year) + 1, 9999) }));
@@ -807,7 +808,7 @@ var require_besties = __commonJS({
     var searchPath = (films) => `/search/members/${films.map((film) => `fan:${film.path.split("/")[2]}`).join("+")}/`;
     function parseFavorites2(html) {
       const doc = new DOMParser().parseFromString(html, "text/html");
-      return [...doc.querySelectorAll("#favourites [data-item-link]")].map((el) => ({ path: el.dataset.itemLink, title: (el.dataset.itemName || "").replace(/\s+\(\d{4}\)$/, "") })).filter((film) => /^\/film\/[a-z0-9-]+\/$/.test(film.path) && film.title).slice(0, 4);
+      return [...doc.querySelectorAll("#favourites [data-item-link]")].map((el) => ({ path: el.dataset.itemLink, title: (el.dataset.itemName || "").replace(/\s+\(\d{4}\)$/, "") })).filter((film) => /^\/film\/[a-z0-9][a-z0-9:_-]*\/$/.test(film.path) && film.title).slice(0, 4);
     }
     function parsePeople2(html) {
       const doc = new DOMParser().parseFromString(html, "text/html"), people = [];
@@ -860,8 +861,12 @@ var require_besties = __commonJS({
           let fans = 0;
           const searches = combinations2(favorites).map((films) => ({ films, path: `/s${searchPath(films)}` }));
           for (const film of favorites) searches.push({ films: [film], path: fansPath(film) });
+          let failed = 0;
           const results = await this.tools.pool(searches, 4, async ({ films, path }) => {
-            const html = await p.fetchPublic(path), found = parsePeople2(html);
+            const html = await p.fetchPublic(path).catch((error) => {
+              if (++failed === searches.length) throw error;
+              return "";
+            }), found = parsePeople2(html);
             if (films.length === 1) fans += parseFanCount(html);
             else if (found.length >= SEARCH_LIMIT) more[films.length] = true;
             return found;
@@ -963,6 +968,9 @@ var HISTORY_LIMIT = 5;
 var DETAIL_FAILURE_LIMIT = 12;
 var EARLY_SAVE_SIZE = 25;
 var LIST_BATCH = 100;
+var UNREADABLE_LIMIT = 5;
+var FILM_PATH = /^\/film\/[a-z0-9][a-z0-9:_-]*\/$/;
+var FILM_LINK = /^https:\/\/(?:boxd\.it\/[A-Za-z0-9]+|letterboxd\.com\/film\/[a-z0-9][a-z0-9:_-]*\/?)$/;
 var listMembership = ({ account, username, films, watchlist }) => JSON.stringify([
   account,
   username,
@@ -999,13 +1007,22 @@ var LOCALE_ORDER = new Intl.Collator();
 var codeOrder = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 var LINE = (f) => f.year == null ? f.title : `${f.title} (${f.year})`;
 var filmKey = (f) => `${f.title}\0${f.year}`;
-function uniqueByTitle(films) {
+function uniqueByTitle(films, keyOf = filmKey) {
   const byTitle = /* @__PURE__ */ new Map();
   for (const film of films) {
-    const key = filmKey(film);
+    const key = keyOf(film);
     byTitle.set(key, byTitle.has(key) ? null : film);
   }
   return byTitle;
+}
+function matchByTitle(from, to) {
+  const title = (f) => f.title, source = uniqueByTitle(from), target = uniqueByTitle(to), sourceTitles = uniqueByTitle(from, title), targetTitles = uniqueByTitle(to, title);
+  return (film) => {
+    if (source.get(filmKey(film)) !== film) return null;
+    if (target.has(filmKey(film))) return target.get(filmKey(film));
+    const named = sourceTitles.get(film.title) === film ? targetTitles.get(film.title) : null;
+    return named && film.year == null !== (named.year == null) ? named : null;
+  };
 }
 var laterDate = (a, b) => (a || "") > (b || "") ? a : b || null;
 var detailFields = ({ runtime, releaseDate: releaseDate2, poster, average, directors, actors, genres, countries, metadataAt }) => ({ runtime, releaseDate: releaseDate2, poster, average, directors, actors, genres, countries, metadataAt });
@@ -1045,22 +1062,24 @@ function parseList(html) {
   const poster = '[data-component-class="LazyPoster"]';
   const gridRows = doc.querySelectorAll(`.poster-list ${poster}, .poster-grid ${poster}`);
   const rows = gridRows.length ? gridRows : doc.querySelectorAll(poster);
-  const films = [...rows].map((el) => {
+  const films = [...rows].flatMap((el) => {
     const { itemLink, targetLink, itemName, itemFullDisplayName } = el.dataset;
-    const path = [itemLink, targetLink].map((link) => /^(?:https:\/\/letterboxd\.com)?(\/film\/[a-z0-9-]+)\/?$/.exec(link || "")?.[1]).find(Boolean);
+    const path = [itemLink, targetLink].map((link) => /^(?:https:\/\/letterboxd\.com)?(\/film\/[a-z0-9][a-z0-9:_-]*)\/?$/.exec(link || "")?.[1]).find(Boolean);
     const names = [itemFullDisplayName, itemName, el.querySelector("img[alt]")?.alt].map((name) => name?.trim()).filter(Boolean);
     const match = names.map((name) => /^(.+)\s+\((\d{4})\)$/.exec(name)).find(Boolean);
     const title = match?.[1].trim() || names[0];
-    if (!path || !title) throw new Error("Letterboxd returned an unfamiliar film format. Your saved list was kept.");
+    if (!path || !title) return [];
     const ratingClass = el.closest("li")?.querySelector(".rating")?.className || "";
     const rated = /\brated-(\d+)\b/.exec(ratingClass);
     const rating = rated && Number(rated[1]) >= 1 && Number(rated[1]) <= 10 ? Number(rated[1]) / 2 : null;
-    return { title, year: match ? Number(match[2]) : null, path: `${path}/`, runtime: null, rating };
+    return [{ title, year: match ? Number(match[2]) : null, path: `${path}/`, runtime: null, rating }];
   });
+  const skipped = rows.length - films.length;
+  if (skipped && !films.length) throw new Error("Letterboxd returned an unfamiliar film format. Your saved list was kept.");
   const next = doc.querySelector(".paginate-nextprev a.next")?.getAttribute("href");
   const countText = doc.querySelector(".section-heading .tooltip[title]")?.getAttribute("title") || doc.querySelector(".js-watchlist-count")?.textContent || "";
   const countMatch = /([\d,\s\u00a0]+)\s+(?:films?|titles?)/.exec(countText);
-  return { films, next, count: countMatch ? Number(countMatch[1].replace(/\D/g, "")) : null };
+  return { films, next, skipped, count: countMatch ? Number(countMatch[1].replace(/\D/g, "")) : null };
 }
 function parseRuntime(html) {
   const duration = /"duration"\s*:\s*"PT(?:(\d+)H)?(?:(\d+)M)?"/.exec(html);
@@ -1068,16 +1087,41 @@ function parseRuntime(html) {
   const mins = /(\d+)(?:&nbsp;|\s)*mins/.exec(html);
   return mins ? Number(mins[1]) : null;
 }
+var csvYear = (value) => /^\d{4}$/.test(value || "") ? Number(value) : null;
 function parseCsv(csv) {
   const rows = csvRows(csv.replace(/^\uFEFF/, ""));
   const headers = rows.shift() || [];
   const title = headers.indexOf("Name"), year = headers.indexOf("Year"), uri = headers.indexOf("Letterboxd URI");
-  if (title < 0 || year < 0 || uri < 0 || headers.includes("Rating")) throw new Error("Choose watched.csv or the original Letterboxd export ZIP.");
-  return rows.map((r) => {
-    if (!r[title] || !/^\d{4}$/.test(r[year]) || !/^https:\/\/(?:boxd\.it\/[A-Za-z0-9]+|letterboxd\.com\/film\/[a-z0-9-]+\/?)$/.test(r[uri])) throw new Error("Invalid watched.csv row. Your saved list was kept.");
-    return { title: r[title], year: Number(r[year]), path: r[uri], runtime: null, loggedDate: releaseDate(r[headers.indexOf("Date")]), loggedOrder: null };
-  });
+  if (title < 0 || year < 0 || uri < 0 || headers.includes("Rating")) throw new Error("Choose the original Letterboxd export ZIP, or its watched.csv, watchlist.csv or diary.csv.");
+  const films = rows.filter((r) => r[title]?.trim() && FILM_LINK.test(r[uri] || "")).map((r) => ({ title: r[title], year: csvYear(r[year]), path: r[uri], runtime: null, loggedDate: releaseDate(r[headers.indexOf("Date")]), loggedOrder: null }));
+  if (rows.length && !films.length) throw new Error("No films could be read from this file. Your saved list was kept.");
+  films.skipped = rows.length - films.length;
+  return films;
 }
+var isDiaryCsv = (csv) => {
+  const [headers = []] = csvRows(csv.split(/\r?\n/, 1)[0].replace(/^\uFEFF/, ""));
+  return headers.includes("Name") && headers.includes("Watched Date") && !headers.includes("Review");
+};
+function parseDiaryCsv(csv) {
+  const [headers = [], ...rows] = csvRows(csv.replace(/^\uFEFF/, "")), column = (name) => headers.indexOf(name), films = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    const title = row[column("Name")], key = filmKey({ title, year: csvYear(row[column("Year")]) });
+    if (!title) continue;
+    if (!films.has(key)) films.set(key, { loggedDate: null, watched: [] });
+    const film = films.get(key), watched = releaseDate(row[column("Watched Date")]);
+    film.loggedDate = laterDate(film.loggedDate, releaseDate(row[column("Date")]));
+    if (watched && !film.watched.includes(watched)) film.watched.push(watched);
+  }
+  return films;
+}
+var latestFirst = (dates) => [...new Set(dates)].sort().reverse();
+function addDiary(film, diary, newest, entry = diary.get(filmKey(film))) {
+  if (!entry) return false;
+  film.loggedDate = laterDate(film.loggedDate, entry.loggedDate);
+  film.watched = latestFirst([...entry.watched, ...(film.watched || []).filter((date) => date > newest)]);
+  return true;
+}
+var newestWatch = (diary) => [...diary.values()].flatMap((entry) => entry.watched).sort().at(-1) || "";
 function zipEntry(bytes, filename = "watched.csv") {
   const data = ArrayBuffer.isView(bytes) ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes);
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength), decoder = new TextDecoder();
@@ -1097,7 +1141,7 @@ function zipEntry(bytes, filename = "watched.csv") {
     const nameLength = u162(offset + 28), extra = u162(offset + 30), comment = u162(offset + 32), next = offset + 46 + nameLength + extra + comment;
     if (next > directoryEnd) throw new Error("Invalid ZIP directory.");
     const name = decoder.decode(data.subarray(offset + 46, offset + 46 + nameLength));
-    if (name === filename) {
+    if (name === filename || name.endsWith(`/${filename}`) && /^[^/]+$/.test(name.slice(0, -filename.length - 1)) && !/^(?:deleted|orphaned|likes|lists)\//.test(name)) {
       if (uncompressed > 10 * 1024 * 1024) throw new Error(`${filename} is too large.`);
       if (flags & 1) throw new Error("Encrypted export ZIPs are not supported.");
       const local = u32(offset + 42);
@@ -1162,8 +1206,8 @@ function validNotePath(value) {
 }
 function filmUrl(film) {
   const value = film.path || "";
-  if (/^\/film\/[a-z0-9-]+\/$/.test(value)) return `https://letterboxd.com${value}`;
-  if (/^https:\/\/(?:boxd\.it\/[A-Za-z0-9]+|letterboxd\.com\/film\/[a-z0-9-]+\/?)$/.test(value)) return value;
+  if (FILM_PATH.test(value)) return `https://letterboxd.com${value}`;
+  if (FILM_LINK.test(value)) return value;
   return null;
 }
 function smallPoster(url, width = 70, height = 105) {
@@ -1189,6 +1233,7 @@ function releaseLabel(film) {
   const date = releaseDate(film?.releaseDate);
   return date ? new Intl.DateTimeFormat(void 0, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(/* @__PURE__ */ new Date(`${date}T00:00:00Z`)) : String(film?.year ?? "\u2014");
 }
+var dayLabel = (date) => new Intl.DateTimeFormat(void 0, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(/* @__PURE__ */ new Date(`${date}T00:00:00Z`));
 function loggedLabel(film) {
   const value = film.loggedDate;
   if (!value) return "Logged date unavailable";
@@ -1201,7 +1246,7 @@ function loggedLabel(film) {
 }
 function validReviewUrl(value) {
   if (typeof value !== "string") return null;
-  return /^https:\/\/(?:boxd\.it\/[A-Za-z0-9]+|letterboxd\.com\/[a-z0-9_]+\/film\/[a-z0-9-]+\/(?:[0-9]+\/)?)$/.test(value) ? value : null;
+  return /^https:\/\/(?:boxd\.it\/[A-Za-z0-9]+|letterboxd\.com\/[a-z0-9_]+\/film\/[a-z0-9][a-z0-9:_-]*\/(?:[0-9]+\/)?)$/.test(value) ? value : null;
 }
 function mergeReviews(existing = [], incoming = []) {
   const result = existing.filter((r) => r && typeof r.text === "string" && r.text.trim()).map((r) => ({ ...r }));
@@ -1230,13 +1275,13 @@ function libraryCsv(films, { includeRatings = true, includeReviews = false } = {
     if (/^[=+@\-\t\r\n]/.test(output)) output = `'${output}`;
     return `"${output.replace(/"/g, '""')}"`;
   };
-  const header = ["Title", "Year", "Release date", "Type", "Runtime (minutes)", "Logged date"];
+  const header = ["Title", "Year", "Release date", "Type", "Runtime (minutes)", "Logged date", "Watched dates"];
   if (includeRatings) header.push("Your rating", "Letterboxd average");
   header.push("Letterboxd URL");
   if (includeReviews) header.push("Review count", "Reviews", "Review links");
   const rows = [header];
   for (const f of select(films)) {
-    const row = [f.title, f.year, releaseDate(f.releaseDate), kind(f), f.runtime, f.loggedDate];
+    const row = [f.title, f.year, releaseDate(f.releaseDate), kind(f), f.runtime, f.loggedDate, (f.watched || []).join("; ")];
     if (includeRatings) row.push(f.rating, f.average);
     row.push(filmUrl(f));
     if (includeReviews) {
@@ -1346,7 +1391,7 @@ function stats(films) {
 }
 function filterFilms(films, options = {}) {
   const { category = "all", query = "", ratingFilter = "all", decade = "all", sort = "title", direction = "asc", rating, report } = options;
-  const keys = sort === "year" ? new Map(films.map((f) => [f, releaseKey(f)])) : null;
+  const keys = sort === "year" ? new Map(films.map((f) => [f, releaseKey(f)])) : sort === "watched" ? new Map(films.map((f) => [f, f.watched?.[0] || ""])) : null;
   const logged = sort === "logged" ? new Map(films.map((f) => [f, Date.parse(f.loggedDate || "")])) : null;
   const searched = searchFilms(select(films, category), query, { rating });
   report?.(searched);
@@ -1369,7 +1414,7 @@ function filterFilms(films, options = {}) {
     }
     if (sort === "added") return -sign * ((a.addedOrder ?? 0) - (b.addedOrder ?? 0));
     if (sort === "title") return sign * (TITLE_ORDER.compare(a.title, b.title) || a.year - b.year);
-    if (sort === "year") {
+    if (keys) {
       const aKey = keys.get(a), bKey = keys.get(b);
       return Number(!aKey) - Number(!bKey) || sign * codeOrder(aKey, bKey) || LOCALE_ORDER.compare(a.title, b.title);
     }
@@ -1385,7 +1430,7 @@ function parseRecentLogs(xml) {
   const entries = [];
   for (const item of document2.getElementsByTagName("item")) {
     const link = item.getElementsByTagName("link")[0]?.textContent || "";
-    const match = /^https:\/\/letterboxd\.com\/[a-z0-9_]+\/film\/([a-z0-9-]+)\//.exec(link);
+    const match = /^https:\/\/letterboxd\.com\/[a-z0-9_]+\/film\/([a-z0-9][a-z0-9:_-]*)\//.exec(link);
     const date = new Date(item.getElementsByTagName("pubDate")[0]?.textContent || "");
     if (match && Number.isFinite(date.getTime())) {
       const guid = item.getElementsByTagName("guid")[0]?.textContent || "";
@@ -1394,7 +1439,7 @@ function parseRecentLogs(xml) {
       const rating = ratingText ? Number(ratingText) : null;
       const url = validReviewUrl(link);
       const review = text2 && url ? { id: url, url, date: date.toISOString(), watchedDate: releaseDate(item.getElementsByTagName("letterboxd:watchedDate")[0]?.textContent), rating: Number.isFinite(rating) && rating >= 0.5 && rating <= 5 ? rating : null, text: text2, source: "rss" } : null;
-      entries.push({ path: `/film/${match[1]}/`, loggedDate: date.toISOString(), review });
+      entries.push({ path: `/film/${match[1]}/`, loggedDate: date.toISOString(), watchedDate: releaseDate(item.getElementsByTagName("letterboxd:watchedDate")[0]?.textContent), review });
     }
   }
   return entries;
@@ -1405,25 +1450,16 @@ function exportData(bytes) {
   if (ratingCsv) {
     const [headers, ...rows] = csvRows(ratingCsv);
     const name = headers.indexOf("Name"), year = headers.indexOf("Year"), rating = headers.indexOf("Rating");
-    const ratings = new Map(rows.map((row) => [`${row[name]}\0${row[year]}`, Number(row[rating])]));
+    const ratings = new Map(rows.map((row) => [filmKey({ title: row[name], year: csvYear(row[year]) }), Number(row[rating])]));
     for (const film of films) {
-      const value = ratings.get(`${film.title}\0${film.year}`);
+      const value = ratings.get(filmKey(film));
       film.rating = Number.isFinite(value) && value >= 0.5 && value <= 5 && value * 2 % 1 === 0 ? value : null;
     }
   }
   const diaryCsv = zipEntry(bytes, "diary.csv");
   if (diaryCsv) {
-    const [headers, ...entries] = csvRows(diaryCsv);
-    const dates = /* @__PURE__ */ new Map();
-    for (const row of entries) {
-      const date = releaseDate(row[headers.indexOf("Date")]);
-      const key = `${row[headers.indexOf("Name")]}\0${row[headers.indexOf("Year")]}`;
-      if (date && (!dates.has(key) || date > dates.get(key))) dates.set(key, date);
-    }
-    for (const film of films) {
-      const date = dates.get(`${film.title}\0${film.year}`);
-      if (date && (!film.loggedDate || date > film.loggedDate)) film.loggedDate = date;
-    }
+    const diary = parseDiaryCsv(diaryCsv);
+    for (const film of films) addDiary(film, diary, "");
   }
   const reviewsCsv = zipEntry(bytes, "reviews.csv");
   if (reviewsCsv !== null) {
@@ -1434,22 +1470,25 @@ function exportData(bytes) {
       const text2 = (row[headers.indexOf("Review")] || "").trim();
       if (!text2) continue;
       const url = validReviewUrl(row[headers.indexOf("Letterboxd URI")]);
-      if (!url) throw new Error("Invalid review link in export.");
-      const key = `${row[headers.indexOf("Name")]}\0${row[headers.indexOf("Year")]}`;
+      const key = filmKey({ title: row[headers.indexOf("Name")], year: csvYear(row[headers.indexOf("Year")]) });
       const value = row[headers.indexOf("Rating")], rating = value ? Number(value) : null;
-      const review = { id: url, url, date: releaseDate(row[headers.indexOf("Date")]), watchedDate: releaseDate(row[headers.indexOf("Watched Date")]), rating: Number.isFinite(rating) && rating >= 0.5 && rating <= 5 ? rating : null, text: text2, source: "export" };
+      const review = { id: url || `${row[headers.indexOf("Date")]} ${text2.slice(0, 40)}`, url, date: releaseDate(row[headers.indexOf("Date")]), watchedDate: releaseDate(row[headers.indexOf("Watched Date")]), rating: Number.isFinite(rating) && rating >= 0.5 && rating <= 5 ? rating : null, text: text2, source: "export" };
       byFilm.set(key, mergeReviews(byFilm.get(key) || [], [review]));
     }
-    for (const film of films) film.reviews = byFilm.get(`${film.title}\0${film.year}`) || [];
+    for (const film of films) film.reviews = byFilm.get(filmKey(film)) || [];
   }
   let username = "";
   const profile = zipEntry(bytes, "profile.csv");
   if (profile) {
     const [headers, row] = csvRows(profile);
-    username = validUsername(row?.[headers.indexOf("Username")]);
+    try {
+      username = validUsername(row?.[headers.indexOf("Username")]);
+    } catch {
+    }
   }
   const watchlistCsv = zipEntry(bytes, "watchlist.csv");
-  return { films, username, watchlist: watchlistCsv === null ? null : watchlistItems(parseCsv(watchlistCsv)) };
+  const wanted = watchlistCsv === null ? null : parseCsv(watchlistCsv);
+  return { films, username, skipped: films.skipped + (wanted?.skipped || 0), watchlist: wanted && watchlistItems(wanted) };
 }
 function watchlistItems(rows) {
   return rows.map((row, index) => ({ row, index })).sort((a, b) => codeOrder(b.row.loggedDate || "", a.row.loggedDate || "") || a.index - b.index).map(({ row }, addedOrder) => ({ title: row.title, year: row.year, path: row.path, addedOrder }));
@@ -1762,7 +1801,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
     for (const [value, label] of [["all", "All films"], ["movie", "Movies"], ["short", "Shorts"], ...films.some((f) => kind(f) === "unknown") ? [["unknown", "Unclassified"]] : []]) filter.createEl("option", { value, text: label });
     filter.value = this.filter;
     const sort = tools.createEl("select", { attr: { "aria-label": "Sort films" } });
-    for (const [value, label] of [["logged", "Date logged"], ["title", "Title"], ["year", "Release date"], ["runtime", "Runtime"], ["rating", "Your rating"], ["average", "Letterboxd rating"]]) sort.createEl("option", { value, text: label });
+    for (const [value, label] of [["logged", "Date logged"], ["watched", "Date watched"], ["title", "Title"], ["year", "Release date"], ["runtime", "Runtime"], ["rating", "Your rating"], ["average", "Letterboxd rating"]]) sort.createEl("option", { value, text: label });
     sort.value = this.sort;
     const direction = tools.createEl("select", { attr: { "aria-label": "Sort direction" } });
     direction.createEl("option", { value: "asc", text: "Ascending" });
@@ -1940,7 +1979,8 @@ var LibraryBlock = class extends MarkdownRenderChild {
     const url = filmUrl(film);
     if (url) caption.createEl("a", { text: film.title, href: url, cls: "lb-film-title", attr: { target: "_blank", rel: "noopener noreferrer" } });
     else caption.createSpan({ text: film.title });
-    const details = [film.year, Number.isInteger(film.runtime) ? `${film.runtime} min` : null].filter((value) => value != null);
+    const dates = own && film.watched?.length && (open || this.sort === "watched") ? `Watched ${film.watched.map(dayLabel).join(", ")}` : null;
+    const details = [film.year, Number.isInteger(film.runtime) ? `${film.runtime} min` : null, dates].filter((value) => value != null);
     if (details.length) caption.createDiv({ text: details.join(" \xB7 "), cls: "lb-film-meta" });
     if (own) row.createSpan({ text: film.rating == null ? "\u2014" : `${film.rating} \u2605`, cls: "lb-rating", attr: { "aria-label": film.rating == null ? "Not rated by you" : `Your rating: ${film.rating} out of 5` } });
     row.createSpan({ text: film.average == null ? "\u2014" : film.average.toFixed(2), cls: "lb-rating lb-community", attr: { "aria-label": film.average == null ? "Letterboxd average unavailable" : `Letterboxd average: ${film.average.toFixed(2)} out of 5` } });
@@ -2171,7 +2211,7 @@ function renderSettings(el, p, close) {
     close();
     p.openDiary();
   }));
-  new Setting(el).setName("Import export").setDesc("Letterboxd export ZIP (library and watchlist), watched.csv, or watchlist.csv on its own.").addButton((button) => button.setButtonText("Choose file").setDisabled(p.syncing).onClick(() => p.chooseImport()));
+  new Setting(el).setName("Import export").setDesc("Letterboxd export ZIP for everything, or watched.csv, watchlist.csv or diary.csv on its own.").addButton((button) => button.setButtonText("Choose file").setDisabled(p.syncing).onClick(() => p.chooseImport()));
   new Setting(el).setName("Export library").setDesc("Save the complete saved list as a CSV file in your vault.").addButton((button) => button.setButtonText("Export CSV").setDisabled(!p.activeFilms().length).onClick(() => p.showExportOptions()));
   new Setting(el).setName("List history").setDesc("Restore a saved copy of your watched films and watchlist.").addButton((button) => button.setButtonText("View history").onClick(() => p.openListHistory()));
   new Setting(el).setName("Library").addButton((button) => button.setButtonText(Platform.isMobile ? "Open library" : "Open side panel").onClick(() => {
@@ -2470,7 +2510,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
     this.importInput?.remove();
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = ".zip,.csv,application/zip,application/x-zip-compressed,text/csv";
+    input.accept = ".zip,.csv,application/zip,application/x-zip-compressed,application/octet-stream,text/csv,text/comma-separated-values,application/vnd.ms-excel,text/plain";
     input.hidden = true;
     this.importInput = input;
     document.body.append(input);
@@ -2518,7 +2558,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
   }
   // Reads your public profile, film fans and Letterboxd's member search, only for the Besties tab.
   async fetchPublic(path) {
-    if (!/^\/[a-z0-9_]{1,40}\/$/.test(path) && !/^\/film\/[a-z0-9-]+\/fans\/$/.test(path) && !/^\/s\/search\/members\/fan:[a-z0-9-]+(?:\+fan:[a-z0-9-]+){1,3}\/$/.test(path)) throw new Error("Unexpected Letterboxd URL.");
+    if (!/^\/[a-z0-9_]{1,40}\/$/.test(path) && !/^\/film\/[a-z0-9][a-z0-9:_-]*\/fans\/$/.test(path) && !/^\/s\/search\/members\/fan:[a-z0-9:_-]+(?:\+fan:[a-z0-9:_-]+){1,3}\/$/.test(path)) throw new Error("Unexpected Letterboxd URL.");
     const response = await requestUrl({ url: `https://letterboxd.com${path}`, throw: false });
     if (response.status !== 200) throw new Error(`Letterboxd returned HTTP ${response.status}. Try again later.`);
     return response.text;
@@ -2526,33 +2566,42 @@ module.exports = class LetterboxdLibrary extends Plugin {
   async fetchPage(path) {
     const username = validUsername(this.settings.username);
     const listPath = new RegExp(`^/${username}/(?:films/(?:by/date/)?|watchlist/)(?:page/\\d+/)?$`);
-    if (!/^\/film\/[a-z0-9-]+\/$/.test(path) && (!username || !listPath.test(path) && path !== `/${username}/rss/`)) throw new Error("Unexpected Letterboxd URL.");
+    if (!FILM_PATH.test(path) && (!username || !listPath.test(path) && path !== `/${username}/rss/`)) throw new Error("Unexpected Letterboxd URL.");
     const response = await requestUrl({ url: `https://letterboxd.com${path}`, throw: false });
+    if (response.status === 403) throw new Error(`Letterboxd blocked this refresh (HTTP 403). ${Platform.isMobile ? "This happens on some phones. Import your Letterboxd export ZIP here, or refresh on a computer and sync your vault." : "Import your Letterboxd export or try again later."}`);
     if (response.status !== 200) throw new Error(`Letterboxd returned HTTP ${response.status}. Import an export or try again later.`);
     return response.text;
   }
   // Reads every page of a public Letterboxd poster list (watched films or watchlist).
   async listFilms(first) {
     const found = /* @__PURE__ */ new Map();
+    let skipped = 0;
     const label = first.endsWith("/watchlist/") ? "watchlist" : "watched list";
     const add = (parsed) => {
       if (!parsed.films.length && (expected !== 0 || parsed.next)) throw new Error(`Could not read the ${label}. Your saved list was kept.`);
       for (const film of parsed.films) found.set(film.path, film);
+      skipped += parsed.skipped;
+      if (skipped > UNREADABLE_LIMIT) throw new Error("Letterboxd returned an unfamiliar film format. Your saved list was kept.");
+    };
+    const finished = () => {
+      found.skipped = skipped;
+      return found.size + skipped === expected;
     };
     const page1 = parseList(await this.fetchPage(first)), expected = page1.count;
     const incomplete = `The ${label} is incomplete. Your saved list was kept.`;
     if (expected === null) throw new Error(incomplete);
     add(page1);
-    const pages = page1.next === `${first}page/2/` ? Math.ceil(expected / page1.films.length) : 1;
+    const pages = page1.next === `${first}page/2/` ? Math.ceil(expected / (page1.films.length + page1.skipped)) : 1;
     if (pages > 1 && pages <= 1e3) {
       const numbers = Array.from({ length: pages - 1 }, (_, i) => i + 2);
       const results = await pool(numbers, REQUEST_CONCURRENCY, (n) => this.fetchPage(`${first}page/${n}/`).then(parseList).catch(() => null));
       if (results.every((page) => page?.films.length) && !results.at(-1).next) {
         for (const parsed of results) add(parsed);
-        if (found.size === expected) return found;
+        if (finished()) return found;
       }
     }
     found.clear();
+    skipped = 0;
     add(page1);
     const seen = /* @__PURE__ */ new Set([first]);
     let path = page1.next;
@@ -2563,7 +2612,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
       add(parsed);
       path = parsed.next;
     }
-    if (found.size !== expected) throw new Error(incomplete);
+    if (!finished()) throw new Error(incomplete);
     return found;
   }
   async metadata(film) {
@@ -2609,23 +2658,30 @@ module.exports = class LetterboxdLibrary extends Plugin {
     try {
       if (file.size > 20 * 1024 * 1024) throw new Error("Export must be smaller than 20 MB.");
       const name = file.name.toLowerCase();
-      if (name.endsWith(".csv") && name.includes("watchlist")) {
+      const zip = name.endsWith(".csv") ? null : await file.arrayBuffer(), signature = zip && new Uint8Array(zip.slice ? zip.slice(0, 2) : zip);
+      const isZip = name.endsWith(".zip") || Boolean(signature && signature[0] === 80 && signature[1] === 75);
+      const csv = isZip ? "" : zip ? new TextDecoder().decode(zip) : await file.text();
+      const unread = (count) => count ? ` \xB7 ${count} ${count === 1 ? "row" : "rows"} could not be read` : "";
+      if (!isZip && isDiaryCsv(csv)) return await this.importDiary(csv);
+      if (!isZip && !name.endsWith(".csv")) throw new Error("Your device hid the name of this file. Import the full Letterboxd export ZIP instead.");
+      if (!isZip && name.includes("watchlist")) {
         if (!this.settings.username) throw new Error("Set a username in settings before importing a watchlist.");
-        const items = watchlistItems(parseCsv(await file.text()));
+        const rows = parseCsv(csv), items = watchlistItems(rows);
         const missing2 = await this.watchlistDetails(items, this.activeFilms());
         if (this.unloaded || !await this.commitWatchlist({ username: this.settings.username, films: items, lastSync: (/* @__PURE__ */ new Date()).toISOString(), imported: true })) return false;
-        new Notice(`Imported ${items.length} watchlist films${missing2 ? ` \xB7 ${missing2} without film details` : ""}`);
+        new Notice(`Imported ${items.length} watchlist films${missing2 ? ` \xB7 ${missing2} without film details` : ""}${unread(rows.skipped)}`);
         return true;
       }
-      const imported = name.endsWith(".zip") ? exportData(await file.arrayBuffer()) : { films: parseCsv(await file.text()), username: this.settings.username };
+      const imported = isZip ? exportData(zip) : { films: parseCsv(csv), username: this.settings.username };
       if (!imported.films.length) throw new Error("The watched list is empty.");
       const username = imported.username || this.settings.username;
       if (!username) throw new Error("Set a username in settings or import the full export ZIP.");
       const sameAccount = this.data.username === username;
       const savedFilms = sameAccount ? this.data.films : [];
-      const cache = new Map(savedFilms.map((f) => [filmUrl(f), f])), byTitle = uniqueByTitle(savedFilms), incoming = uniqueByTitle(imported.films);
+      const cache = new Map(savedFilms.map((f) => [filmUrl(f), f])), sameFilm = matchByTitle(imported.films, savedFilms);
+      const newest = imported.films.flatMap((f) => f.watched || []).sort().at(-1) || "";
       const films = imported.films.map((f) => {
-        const previous = cache.get(filmUrl(f)) || (incoming.get(filmKey(f)) === f ? byTitle.get(filmKey(f)) : null);
+        const previous = cache.get(filmUrl(f)) || sameFilm(f);
         if (!previous) return f;
         return {
           ...previous,
@@ -2634,6 +2690,8 @@ module.exports = class LetterboxdLibrary extends Plugin {
           runtime: previous.runtime ?? f.runtime,
           loggedOrder: previous.loggedOrder ?? null,
           loggedDate: laterDate(previous.loggedDate, f.loggedDate),
+          year: f.year ?? previous.year,
+          watched: newest ? latestFirst([...f.watched || [], ...(previous.watched || []).filter((date) => date > newest)]) : previous.watched,
           reviews: mergeReviews(previous.reviews || [], f.reviews || [])
         };
       });
@@ -2652,7 +2710,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
       const next = { ...library(), films: select([...films]) };
       if (this.unloaded) return false;
       if (!await this.commitLibrary(next)) return false;
-      new Notice(`Imported ${next.films.length} films${watchlist ? ` \xB7 ${watchlist.films.length} on watchlist` : ""}${missing ? ` \xB7 ${missing} without film details` : ""}`);
+      new Notice(`Imported ${next.films.length} films${watchlist ? ` \xB7 ${watchlist.films.length} on watchlist` : ""}${missing ? ` \xB7 ${missing} without film details` : ""}${unread(imported.skipped ?? imported.films.skipped)}`);
     } catch (error) {
       this.error = error.message || "Import failed.";
       new Notice(this.error);
@@ -2661,6 +2719,18 @@ module.exports = class LetterboxdLibrary extends Plugin {
       this.progress = "";
       this.redraw();
     }
+  }
+  // Adds log and watched dates from diary.csv to films already in the library.
+  async importDiary(csv) {
+    const saved = this.activeFilms();
+    if (!saved.length) throw new Error("Refresh or import your films first, then import diary.csv to add the dates.");
+    const diary = parseDiaryCsv(csv), newest = newestWatch(diary), films = saved.map((film) => ({ ...film }));
+    const titles = uniqueByTitle(films, (film) => film.title), undated = (film) => titles.get(film.title) ? diary.get(filmKey({ title: film.title, year: null })) : void 0;
+    const updated = films.filter((film) => addDiary(film, diary, newest, diary.get(filmKey(film)) || undated(film))).length;
+    if (!updated) throw new Error("No films in this diary match your library.");
+    if (!await this.commitLibrary({ films, username: this.settings.username, lastSync: this.data.lastSync })) return false;
+    new Notice(`Added diary dates to ${updated} films${diary.size > updated ? ` \xB7 ${diary.size - updated} not in your library` : ""}`);
+    return true;
   }
   async copyFilms(group) {
     if (this.copying) return false;
@@ -2785,11 +2855,16 @@ module.exports = class LetterboxdLibrary extends Plugin {
         if (entry) film.loggedDate = entry.loggedDate;
       }
       const cache = new Map(this.activeFilms().map((f) => [filmUrl(f), f]));
-      const imported = uniqueByTitle(this.activeFilms().filter((f) => f.path.startsWith("https://boxd.it/"))), live = uniqueByTitle(found?.values() || []);
+      const sameFilm = matchByTitle([...found?.values() || []], this.activeFilms().filter((f) => f.path.startsWith("https://boxd.it/")));
+      const matched = /* @__PURE__ */ new Set(), watches = /* @__PURE__ */ new Map();
+      for (const { path, watchedDate } of recent) if (watchedDate) watches.set(path, [...watches.get(path) || [], watchedDate]);
       const films = found ? [...found.values()].map((f) => {
-        const old = cache.get(filmUrl(f)) || (live.get(filmKey(f)) === f ? imported.get(filmKey(f)) : null);
-        return { ...old, ...f, year: f.year ?? old?.year ?? null, runtime: old?.runtime ?? f.runtime, reviews: mergeReviews(old?.reviews || [], recentReviews.get(f.path) || []) };
+        const old = cache.get(filmUrl(f)) || sameFilm(f);
+        matched.add(old);
+        return { ...old, ...f, ...old?.watched || watches.has(f.path) ? { watched: latestFirst([...old?.watched || [], ...watches.get(f.path) || []]) } : {}, year: f.year ?? old?.year ?? null, runtime: old?.runtime ?? f.runtime, reviews: mergeReviews(old?.reviews || [], recentReviews.get(f.path) || []) };
       }) : this.activeFilms();
+      const unmatched = found?.skipped ? this.activeFilms().filter((film) => !matched.has(film)) : [];
+      if (unmatched.length <= found?.skipped) films.push(...unmatched);
       const age = (film) => Date.now() - (Date.parse(film.metadataAt || "") || 0);
       const missing = found ? films.filter((film) => !film.metadataAt) : [];
       const stale = found ? films.filter((film) => film.metadataAt && age(film) > METADATA_MAX_AGE).sort((a, b) => age(b) - age(a)).slice(0, STALE_PER_REFRESH) : [];
@@ -2805,7 +2880,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
         });
         missing.push(...items.filter((item) => !item.metadataAt && (!found || !libraryByPath.has(item.path))));
         watchlist = { username: this.settings.username, films: items, lastSync: (/* @__PURE__ */ new Date()).toISOString() };
-      } else this.watchlistError = watchlist?.imported ? "Showing your imported watchlist. The live watchlist is private or unavailable." : `Watchlist unavailable. It may be private.${watchlistFound?.message ? " " + watchlistFound.message : ""}`;
+      } else this.watchlistError = watchlist?.imported ? "Showing your imported watchlist. The live watchlist is private or unavailable." : `Watchlist unavailable.${/unfamiliar|incomplete/.test(watchlistFound?.message || "") ? "" : " It may be private."}${watchlistFound?.message ? " " + watchlistFound.message : ""}`;
       const backfill = found && !this.copying ? films.filter((film) => film.metadataAt && !film.directors && !stale.includes(film)).slice(0, BACKFILL_PER_REFRESH) : [];
       const library = () => ({ films, username: this.settings.username, lastSync: (/* @__PURE__ */ new Date()).toISOString(), watchlist });
       if (found && missing.length + backfill.length > EARLY_SAVE_SIZE && !await this.commitEarly(library())) return false;
@@ -2822,7 +2897,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
         throw watchedError;
       }
       if (this.unloaded || !await this.commitLibrary(library())) return false;
-      new Notice(`Updated ${films.length} films${watchlist ? ` \xB7 ${watchlist.films.length} on watchlist` : ""}${failed ? ` \xB7 ${failed} without film details` : ""}`);
+      new Notice(`Updated ${films.length} films${watchlist ? ` \xB7 ${watchlist.films.length} on watchlist` : ""}${failed ? ` \xB7 ${failed} without film details` : ""}${found.skipped ? ` \xB7 ${found.skipped} could not be read` : ""}`);
       return true;
     } catch (error) {
       this.error = error.message || "Refresh failed.";
@@ -2835,4 +2910,4 @@ module.exports = class LetterboxdLibrary extends Plugin {
     }
   }
 };
-module.exports.core = { select, text, kind, parseList, parseRuntime, parseCsv, watchedFromZip, zipEntry, exportData, parseMetadata, smallPoster, stats, filterFilms, validUsername, filmUrl, releaseDate, releaseLabel, libraryCsv, parseRecentLogs, LibraryBlock, validNotePath, loggedLabel, validReviewUrl, mergeReviews, reviewHtmlText, LibraryView, parseDiary, changeDiary, searchFilms, insights, topNames, parseFavorites, parsePeople, combinations };
+module.exports.core = { select, text, kind, parseList, parseRuntime, parseCsv, watchedFromZip, zipEntry, exportData, parseMetadata, smallPoster, stats, filterFilms, validUsername, filmUrl, releaseDate, releaseLabel, libraryCsv, parseRecentLogs, LibraryBlock, validNotePath, loggedLabel, validReviewUrl, mergeReviews, reviewHtmlText, LibraryView, parseDiary, changeDiary, searchFilms, insights, topNames, parseFavorites, parsePeople, combinations, parseDiaryCsv };

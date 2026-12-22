@@ -703,3 +703,95 @@ test('every tab except the library can be turned off in settings',async()=>{
   await toggle('Watchlist');await toggle('Besties');assert.equal(root.querySelector('.lb-nav').hidden,true);
   await toggle('Stats');assert.equal(tabs(),'Library,Stats');assert.equal(root.querySelector('.lb-nav').hidden,false);
 });
+const poster=(link,name)=>`<li><div data-component-class="LazyPoster" data-item-link="${link}" data-item-name="${name}"></div></li>`;
+const csvFile=(name,text)=>({name,size:text.length,text:async()=>text,arrayBuffer:async()=>new TextEncoder().encode(text).buffer});
+test('issue 5: films linked by ID refresh, get their details and appear in recent logs',async()=>{
+  const h=await loaded();
+  h.routes.set('https://letterboxd.com/reader_one/films/by/date/',{status:200,text:list([['alpha','Alpha',2020,5]],2)+`<ul class="poster-grid">${poster('/film/film:30998/','$ (1971)')}${poster('/film/alpha/','Alpha (2020)')}</ul>`});
+  h.routes.set('https://letterboxd.com/film/film:30998/',metadata(121));
+  h.routes.set('https://letterboxd.com/reader_one/rss/',{status:200,text:'<rss xmlns:letterboxd="x"><channel><item><link>https://letterboxd.com/reader_one/film/film:30998/</link><pubDate>Wed, 28 Oct 2026 09:00:00 GMT</pubDate><letterboxd:watchedDate>2026-10-27</letterboxd:watchedDate></item></channel></rss>'});
+  assert.equal(await h.plugin.refresh(),true,h.plugin.error);
+  const film=h.plugin.activeFilms().find(f=>f.title==='$');
+  assert.equal(film.path,'/film/film:30998/');assert.equal(film.runtime,121);assert.equal(film.watched.join(),'2026-10-27');assert.equal(h.core.filmUrl(film),'https://letterboxd.com/film/film:30998/');
+});
+test('issue 5: one unreadable poster is skipped and reported, and a changed page still keeps the saved list',async()=>{
+  const h=await loaded(),url='https://letterboxd.com/reader_one/films/by/date/',page=(good,bad)=>({status:200,text:list([],good.length+bad)+`<ul class="poster-grid">${good.map(([slug,title])=>poster(`/film/${slug}/`,`${title} (2020)`)).join('')}${poster('/somewhere/else/','Odd (2020)').repeat(bad)}</ul>`});
+  h.routes.set(url,page([['alpha','Alpha'],['beta','Beta']],1));
+  assert.equal(await h.plugin.refresh(),true,h.plugin.error);assert.match(h.notices.at(-1),/1 could not be read/);
+  assert.equal(h.plugin.activeFilms().map(f=>f.title).sort().join(),'Alpha,Beta,Short','the film that became unreadable keeps its saved copy');
+  h.routes.set(url,page([['alpha','Alpha']],9));assert.equal(await h.plugin.refresh(),false);assert.match(h.plugin.error,/unfamiliar film format/);assert.equal(h.plugin.activeFilms().length,3);
+});
+test('issues 2 and 4: exports with films that have no release year import everywhere',async()=>{
+  const csv='Date,Name,Year,Letterboxd URI\n2026-01-01,Rush Hour 4,,https://boxd.it/RH4\n2026-01-02,Alpha,2020,https://boxd.it/A1\n';
+  for(const mobile of [false,true]) {
+    const h=harness({mobile});await h.plugin.onload();await h.plugin.saveSettings({username:'reader_one'});
+    await h.plugin.importFile(csvFile('watched.csv',csv));assert.equal(h.plugin.error,'');assert.equal(h.plugin.activeFilms().length,2);
+    assert.equal(await h.plugin.importFile(csvFile('watchlist.csv',csv)),true);assert.equal(h.plugin.activeWatchlist().length,2);
+    const root=h.render();assert.match(root.textContent,/Rush Hour 4/);for(const tab of ['Watchlist','Stats']) {buttonOf(root,tab).click();assert.doesNotMatch(root.textContent,/null|NaN|undefined/);}
+    const zip=exportZip({'watched.csv':csv,'watchlist.csv':csv,'profile.csv':'Username\nreader_one\n'});
+    await h.plugin.importFile({name:'export.zip',size:zip.length,arrayBuffer:async()=>zip});assert.equal(h.plugin.error,'');assert.equal(h.plugin.activeWatchlist().length,2);
+    assert.equal(await h.plugin.refresh(),false);assert.match(h.plugin.error,mobile ? /on some phones/ : /blocked this refresh/);assert.equal(h.plugin.activeFilms().length,2,'a blocked refresh keeps the import');
+  }
+});
+test('issue 4: a ZIP without its file name and a ZIP with an outer folder still import',async()=>{
+  const files={'watched.csv':'Date,Name,Year,Letterboxd URI\n2026-01-02,Alpha,2020,https://boxd.it/A1\n','profile.csv':'Username\nreader_one\n'};
+  const nested=Object.fromEntries(Object.entries({'deleted/watched.csv':'junk'}).concat(Object.entries(files).map(([name,text])=>[`letterboxd-reader/${name}`,text])));
+  for(const [name,content] of [['document:1000019',files],['export.zip',nested]]) {
+    const h=harness({mobile:true}),zip=exportZip(content);await h.plugin.onload();
+    await h.plugin.importFile({name,size:zip.length,arrayBuffer:async()=>new Uint8Array(zip).buffer});assert.equal(h.plugin.error,'',name);assert.equal(h.plugin.activeFilms().length,1);assert.equal(h.plugin.settings.username,'reader_one');
+  }
+});
+test('issue 3: diary.csv adds watched dates that can be sorted, searched, shown and exported',async()=>{
+  const diary='Date,Name,Year,Letterboxd URI,Rating,Rewatch,Tags,Watched Date\n2026-02-02,Beta,2021,https://boxd.it/d1,4,,,2026-02-01\n2025-06-06,Beta,2021,https://boxd.it/d2,4,,,2025-06-05\n2024-01-01,Alpha,2020,https://boxd.it/d3,5,,,2023-12-31\n2024-01-01,Elsewhere,2020,https://boxd.it/d4,5,,,2023-12-31\n';
+  const empty=harness();await empty.plugin.onload();await empty.plugin.saveSettings({username:'reader_one'});await empty.plugin.importFile(csvFile('diary.csv',diary));assert.match(empty.plugin.error,/import your films first/);
+  const h=await loaded();assert.equal(await h.plugin.importFile(csvFile('diary.csv',diary)),true,h.plugin.error);
+  const film=title=>h.plugin.activeFilms().find(f=>f.title===title);
+  assert.equal(h.plugin.activeFilms().length,3);assert.equal(film('Beta').watched.join(),'2026-02-01,2025-06-05');assert.match(h.notices.at(-1),/2 films · 1 not in your library/);
+  assert.equal(h.core.filterFilms(h.plugin.activeFilms(),{sort:'watched',direction:'desc'}).map(f=>f.title).join(),'Beta,Alpha,Short');
+  assert.equal(h.core.filterFilms(h.plugin.activeFilms(),{query:'watched 2025'}).map(f=>f.title).join(),'Beta');
+  assert.match(h.core.libraryCsv(h.plugin.activeFilms()),/"2026-02-01; 2025-06-05"/);
+  const root=h.render(),sort=root.querySelector('[aria-label="Sort films"]');sort.value='watched';sort.dispatchEvent(new h.dom.window.Event('change'));assert.match(root.querySelector('.lb-film-meta').textContent,/Watched .*2026.*2025/);
+  assert.equal(await h.plugin.refresh(),true);assert.equal(film('Beta').watched.length,2,'a refresh keeps watched dates');
+  await h.plugin.importFile(csvFile('diary.csv',diary));assert.equal(film('Beta').watched.length,2,'importing twice adds nothing');
+});
+test('no single odd row or poster can block an import or a refresh',async()=>{
+  const titles=['$','1917','(500) Days of Summer','What? (2019)','Amélie','千と千尋の神隠し','"Quoted", with comma','S\u0000ystem','=SUM(A1)','null'];
+  const quote=value=>`"${value.replace(/"/g,'""')}"`,row=(title,year,link)=>`2026-01-01,${quote(title)},${year},${link}\n`;
+  const odd=[row('No link',2020,''),row('Other site',2020,'https://example.test/x'),row('',2020,'https://boxd.it/zz'),'2026-01-01\n','not,a,date,https://boxd.it/ok1,extra,cells\n'];
+  const good=titles.map((title,i)=>row(title,['','2020','20O1','1.9'][i%4],`https://boxd.it/T${i}`));
+  for(const bad of ['',...odd]) {
+    const h=harness();await h.plugin.onload();await h.plugin.saveSettings({username:'reader_one'});
+    const csv=`\uFEFFDate,Name,Year,Letterboxd URI\n${good.join('')}${bad}`.replace(/\n/g,'\r\n');
+    await h.plugin.importFile(csvFile('watched.csv',csv));
+    assert.equal(h.plugin.error,'',bad);for(const title of titles)assert.ok(h.plugin.activeFilms().some(f=>f.title===title),`${title} with ${bad}`);
+    const root=h.render();for(const tab of ['Stats','Watchlist','Library'])buttonOf(root,tab).click();
+    for(const title of titles)assert.ok(h.core.filterFilms(h.plugin.activeFilms(),{query:title}).some(f=>f.title===title),`search finds ${title}`);
+  }
+  const links=['/film/known/','/film/film:49101/','/film/known-2024/','https://letterboxd.com/film/known','/film/a_b/','/elsewhere/','',  '/film/../settings/','javascript:alert(1)'];
+  for(const link of links) {
+    const h=await loaded();h.routes.set('https://letterboxd.com/reader_one/films/by/date/',{status:200,text:list([],2)+`<ul class="poster-grid">${poster('/film/alpha/','Alpha (2020)')}${poster(link,'Odd')}</ul>`});
+    assert.equal(await h.plugin.refresh(),true,`${link}: ${h.plugin.error}`);
+    for(const film of h.plugin.activeFilms())assert.match(h.core.filmUrl(film),/^https:\/\/letterboxd\.com\/film\/[a-z0-9:_-]+\/$/);
+  }
+});
+test('private diary entries on films with no release year are kept, including ones saved as null',()=>{
+  const {core}=harness(),film={title:'Rush Hour 4',year:null},url='https://boxd.it/RH4';
+  const once=core.changeDiary('',film,url,null,{date:'2026-01-01',text:'First'});
+  assert.doesNotMatch(once,/null/);
+  const twice=core.changeDiary(once,{...film,year:2027},'https://letterboxd.com/film/rush-hour-4/',null,{date:'2026-01-02',text:'Second'});
+  assert.equal(core.parseDiary(twice).films.length,1);assert.equal(core.parseDiary(twice).films[0].entries.length,2);
+  const old=core.parseDiary('## [Rush Hour 4 (null)](https://boxd.it/RH4)\n\n#### 2026-01-01\n\nOld entry\n');
+  assert.equal(old.films[0].year,'');assert.equal(old.films[0].entries[0].text,'Old entry');
+});
+test('a film that gains a release year keeps its saved details when the export is imported again',async()=>{
+  const h=await loaded(),csv='Date,Name,Year,Letterboxd URI\n2024-01-01,Alpha,,https://boxd.it/A1\n',saved=h.plugin.activeFilms().find(f=>f.title==='Alpha');
+  h.plugin.data.films=h.plugin.data.films.map(f=>f===saved ? {...f,watched:['2026-05-05']} : f);
+  await h.plugin.importFile(csvFile('watched.csv',csv));
+  const [film]=h.plugin.activeFilms();
+  assert.equal(film.path,saved.path);assert.equal(film.year,2020);assert.equal(film.watched.join(),'2026-05-05');
+});
+test('a CSV whose name is hidden never replaces the library',async()=>{
+  const h=await loaded(),before=h.plugin.activeFilms().length;
+  await h.plugin.importFile(csvFile('document:77','Date,Name,Year,Letterboxd URI\n2024-01-01,Wanted,2020,https://boxd.it/W1\n'));
+  assert.match(h.plugin.error,/hid the name/);assert.equal(h.plugin.activeFilms().length,before);
+});

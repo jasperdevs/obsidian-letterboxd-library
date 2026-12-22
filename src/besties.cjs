@@ -11,7 +11,7 @@ function parseFavorites(html) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   return [...doc.querySelectorAll('#favourites [data-item-link]')]
     .map(el => ({ path: el.dataset.itemLink, title: (el.dataset.itemName || '').replace(/\s+\(\d{4}\)$/, '') }))
-    .filter(film => /^\/film\/[a-z0-9-]+\/$/.test(film.path) && film.title).slice(0, 4);
+    .filter(film => /^\/film\/[a-z0-9][a-z0-9:_-]*\/$/.test(film.path) && film.title).slice(0, 4);
 }
 function parsePeople(html) {
   const doc = new DOMParser().parseFromString(html, 'text/html'), people = [];
@@ -52,8 +52,10 @@ class Besties {
       let fans = 0;
       const searches = combinations(favorites).map(films => ({ films, path: `/s${searchPath(films)}` }));
       for(const film of favorites)searches.push({ films: [film], path: fansPath(film) });
+      // One search that fails does not hide the people found by the others.
+      let failed = 0;
       const results = await this.tools.pool(searches, 4, async ({ films, path }) => {
-        const html = await p.fetchPublic(path), found = parsePeople(html);
+        const html = await p.fetchPublic(path).catch(error => { if(++failed === searches.length)throw error; return ''; }), found = parsePeople(html);
         if(films.length === 1)fans += parseFanCount(html);
         else if(found.length >= SEARCH_LIMIT)more[films.length] = true;
         return found;

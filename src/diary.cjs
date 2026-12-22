@@ -4,7 +4,9 @@ const { Notice, setIcon } = require('obsidian');
 //   ## [Title (Year)](film link)
 //   #### 2026-12-10
 //   Entry text
-const FILM = /^## \[(.+) \((\d*)\)\]\((\S*)\)$/;
+// Films with no release year have empty brackets. Older versions wrote "null" there.
+const FILM = /^## \[(.+) \((\d*|null)\)\]\((\S*)\)$/;
+const yearText = film => film.year == null || film.year === 'null' ? '' : String(film.year);
 const ENTRY = /^#### (\d{4}-\d{2}-\d{2})$/;
 const INTRO = 'Private notes on films, saved by Letterboxd Library. They are never sent to Letterboxd.';
 
@@ -24,7 +26,7 @@ function parseDiary(markdown) {
   for(const line of markdown.split(/\r?\n/)) {
     const heading = FILM.exec(line), dated = film && ENTRY.exec(line);
     if(heading) {
-      const [, title, year, url] = heading;
+      const [, title, , url] = heading, year = yearText({ year: heading[2] });
       film = films.find(f => f.title === title && f.year === year && f.url === url);
       if(!film)films.push(film = { title, year, url, entries: [] });
       entry = null;
@@ -54,13 +56,13 @@ function diaryMarkdown({ intro, films }) {
 function findFilm(diary, film, url) {
   const isPage = value => value.includes('/film/');
   return diary.films.find(f => url && f.url === url)
-    || diary.films.find(f => f.title === film.title && f.year === String(film.year) && !(isPage(f.url) && isPage(url || '')));
+    || [f => f.year === yearText(film), f => !f.year || !yearText(film)].map(sameYear => diary.films.find(f => f.title === film.title && sameYear(f) && !(isPage(f.url) && isPage(url || '')))).find(Boolean);
 }
 // Returns the note with one entry added (no previous), replaced, or removed (no next).
 function changeDiary(markdown, film, url, previous, next) {
   const diary = parseDiary(markdown.trim() ? markdown : INTRO);
   let record = findFilm(diary, film, url);
-  if(!record)diary.films.unshift(record = { title: film.title, year: String(film.year), url: url || '', entries: [] });
+  if(!record)diary.films.unshift(record = { title: film.title, year: yearText(film), url: url || '', entries: [] });
   const index = previous ? record.entries.findIndex(e => e.date === previous.date && e.text === previous.text) : -1;
   if(index >= 0)record.entries.splice(index, 1);
   if(next)record.entries.push({ date: next.date || null, text: next.text.replace(/\r\n/g, '\n').trim() });
