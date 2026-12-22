@@ -206,3 +206,41 @@ test('logged-date sorting uses complete recorded dates before partial public-pag
  assert.equal(filterFilms(data,{sort:'logged',direction:'desc'}).map(f=>f.title).join(','),'New,Old,Unknown');
  assert.equal(filterFilms(data,{sort:'logged',direction:'asc'}).map(f=>f.title).join(','),'Old,New,Unknown');
 });
+const {searchFilms,insights,topNames,favoriteGroups,compareTaste,sharedRecommendations}=sandbox.module.exports.core;
+const catalog=[
+ {title:'Amélie',year:2001,path:'/film/amelie/',runtime:122,rating:4,directors:['Jean-Pierre Jeunet'],genres:['Romance'],loggedDate:'2025-03-01'},
+ {title:'Lost Highway',year:1997,path:'/film/lost-highway/',runtime:134,rating:4.5,directors:['David Lynch'],genres:['Horror'],loggedDate:'2026-10-02T10:00:00.000Z',reviews:[{text:'one two three'}]},
+ {title:'Rabbits',year:2002,path:'/film/rabbits/',runtime:42,rating:null,directors:['David Lynch'],genres:['Horror']},
+ {title:'Six Men Getting Sick',year:1967,path:'/film/six-men/',runtime:4,rating:null,directors:['David Lynch'],genres:['Animation']},
+ {title:'5 Star Day',year:2010,path:'/film/five/',runtime:97,rating:2},
+ {title:'1917',year:2019,path:'/film/1917/',runtime:119,rating:3.5},
+];
+const found=(query,options)=>searchFilms(catalog,query,options).films.map(f=>f.title).join('|');
+test('search understands ratings, decades, types, runtimes, dates and names together',()=>{
+ for(const [query,expected] of [['amelie','Amélie'],['highway lost','Lost Highway'],['4+ stars 90s','Lost Highway'],['4 stars or more','Amélie|Lost Highway'],['4 stars','Amélie'],['over 4 stars','Lost Highway'],
+  ['unrated shorts','Six Men Getting Sick'],['lynch under 2 hours','Rabbits|Six Men Getting Sick'],['genre:horror 2000s','Rabbits'],['director:"David Lynch" rated','Lost Highway'],['logged 2025','Amélie'],['logged:2026-10','Lost Highway'],
+  ['before 1990','Six Men Getting Sick'],['1990-2001','Amélie|Lost Highway'],['reviewed','Lost Highway'],['★★★★½','Lost Highway'],['films from the 90s','Lost Highway'],['1917','1917'],['  ','Amélie|Lost Highway|Rabbits|Six Men Getting Sick|5 Star Day|1917']])assert.equal(found(query),expected,query);
+ assert.equal(found('5 star'),'5 Star Day','a title that contains the search is never hidden by a filter');
+ assert.equal(found('logged this year',{now:new Date(2026,11,1)}),'Lost Highway');
+ assert.equal(Array.from(searchFilms(catalog,'4+ stars 90s').labels).join(),'4 stars or more,1990s');
+});
+test('search forgives typos only when nothing matches exactly',()=>{
+ const typo=searchFilms(catalog,'lost higway');assert.equal(typo.close,true);assert.equal(typo.films[0].title,'Lost Highway');
+ assert.equal(found('amleie'),'Amélie');assert.equal(searchFilms(catalog,'lost').close,false);assert.equal(found('zzzzzz'),'');assert.equal(found('(((' ),'');
+});
+test('insights count activity, reviews and the names you watch most',()=>{
+ const data=insights(catalog,new Date(2026,11,1));
+ assert.equal(data.months.length,12);assert.equal(data.months[0][0],'2026-01');assert.equal(data.months[9][1],1);assert.equal(data.thisYear,1);assert.equal(data.words,3);assert.equal(data.longest.title,'Lost Highway');assert.equal(data.detailed,4);
+ assert.equal(topNames([...data.groups.directors],'count')[0].name,'David Lynch');assert.equal(topNames([...data.groups.directors],'rating').length,0,'one rating is not enough to rank a name');
+ assert.equal(insights([]).bestDecade,null);
+});
+test('taste matches reward close ratings, stay careful with few films and find what to watch',()=>{
+ const film=(i,rating)=>({title:`F${i}`,year:2000,path:`/film/f${i}/`,rating}),mine=Array.from({length:30},(_,i)=>film(i,4));
+ const same=compareTaste(mine,mine.map((f,i)=>film(i,4))),far=compareTaste(mine,mine.map((f,i)=>film(i,1))),few=compareTaste(mine,mine.slice(0,5).map((f,i)=>film(i,4)));
+ assert.ok(same.match>85);assert.ok(far.match<20);assert.ok(few.match<same.match);assert.equal(compareTaste(mine,[film(1,4)]).match,null);assert.equal(far.clashes.length,5);
+ const imported=compareTaste([{title:'F1',year:2000,path:'https://boxd.it/x',rating:3}],[film(1,3),film(90,5),film(91,4.5),film(92,3)],[film(91,null)],[film(91,null)]);
+ assert.equal(imported.common,1);assert.equal(imported.recommended.map(f=>f.title).join(),'F91,F90','films on your watchlist come first');assert.equal(imported.togetherCount,1);
+ const picks=sharedRecommendations({a:imported,b:{match:90,recommended:[{...film(90),theirs:5}]}},[{username:'a',name:'A'},{username:'b',name:'B'}],f=>f.path==='/film/f91/');
+ assert.equal(picks.length,1);assert.equal(picks[0].from.join(),'A,B');
+ assert.equal(favoriteGroups([1,2,3,4]).length,11);assert.equal(favoriteGroups([1,2,3,4])[0].length,4);
+});

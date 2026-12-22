@@ -14,7 +14,7 @@ Your Letterboxd films, watchlist and stats, inside Obsidian.
 
 <img src="assets/watchlist-feature.png" width="49%" alt="Watchlist with Pick a movie"> <img src="assets/stats-feature.png" width="49%" alt="Stats tab">
 
-Posters and reviews • List or poster grid • Watchlist with Pick a movie • Private diary • Clickable stats • One-click copy by rating • CSV export • Mobile ready
+Posters and reviews • List or poster grid • Watchlist with Pick a movie • Smart search • Besties • Private diary • Clickable stats • One-click copy by rating • CSV export • Mobile ready
 
 ## Install
 
@@ -26,12 +26,16 @@ Works on desktop, iOS and Android with Obsidian 1.7.2+.
 Enter your Letterboxd username in the plugin settings, or import your Letterboxd export ZIP for full history and reviews.<br>
 Open it from the film icon in the ribbon, or put a `letterboxd-library` code block in any note.
 
+Search understands phrases such as `4 stars 90s`, `unrated shorts`, `lynch under 2 hours`, `logged 2025` and `genre:horror`, and forgives small typos.
+
+**Besties** finds people who share your favorite films and compares your ratings with people you follow.
+
 Use the **List history** button to restore an earlier copy of your watched films and watchlist. The plugin keeps up to five snapshots in a separate file in your vault's Obsidian configuration folder, so you can recover a list even if the plugin's data file is lost.
 
 ## Privacy
 
 No password, API key, telemetry or background polling. Everything stays in your vault, including the optional private diary.<br>
-It only contacts letterboxd.com (and its poster CDN) when you refresh or show posters.
+It only contacts letterboxd.com (and its poster CDN) when you refresh, show posters or use Besties. Besties reads other members' public pages and saves the results in your vault.
 
 ## Contributing
 
