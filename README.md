@@ -28,7 +28,7 @@ Open it from the film icon in the ribbon, or put a `letterboxd-library` code blo
 
 Search understands phrases such as `4 stars 90s`, `unrated shorts`, `lynch under 2 hours`, `logged 2025` and `genre:horror`, and forgives small typos.
 
-**Besties** finds people who share 1, 2, 3 or all 4 of your favorite films.
+**Besties** finds people who share 1, 2, 3 or all 4 of your favorite films. Tabs you do not use can be turned off in the settings.
 
 Use the **List history** button to restore an earlier copy of your watched films and watchlist. The plugin keeps up to five snapshots in a separate file in your vault's Obsidian configuration folder, so you can recover a list even if the plugin's data file is lost.
 

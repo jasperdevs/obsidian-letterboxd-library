@@ -235,5 +235,5 @@ test('insights count activity, reviews and the names you watch most',()=>{
  assert.equal(insights([]).bestDecade,null);
 });
 test('besties look up every combination of favorites, all four first',()=>{
- const groups=combinations([1,2,3,4]);assert.equal(groups.length,15);assert.equal(groups[0].length,4);assert.equal(groups.at(-1).length,1);assert.equal(combinations([]).length,0);
+ const groups=combinations([1,2,3,4]);assert.equal(groups.length,11);assert.equal(groups[0].length,4);assert.equal(groups.at(-1).length,2);assert.equal(combinations([]).length,0);
 });

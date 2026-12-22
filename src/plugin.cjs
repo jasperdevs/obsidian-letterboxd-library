@@ -1215,9 +1215,9 @@ module.exports = class LetterboxdLibrary extends Plugin {
       this.data.besties = besties;
     });
   }
-  // Reads your public profile and Letterboxd's member search, only for the Besties tab.
+  // Reads your public profile, film fans and Letterboxd's member search, only for the Besties tab.
   async fetchPublic(path) {
-    if(!/^\/[a-z0-9_]{1,40}\/$/.test(path) && !/^\/s\/search\/members\/fan:[a-z0-9-]+(?:\+fan:[a-z0-9-]+){0,3}\/$/.test(path))throw new Error('Unexpected Letterboxd URL.');
+    if(!/^\/[a-z0-9_]{1,40}\/$/.test(path) && !/^\/film\/[a-z0-9-]+\/fans\/$/.test(path) && !/^\/s\/search\/members\/fan:[a-z0-9-]+(?:\+fan:[a-z0-9-]+){1,3}\/$/.test(path))throw new Error('Unexpected Letterboxd URL.');
     const response = await requestUrl({ url: `https://letterboxd.com${path}`, throw: false });
     if(response.status !== 200)throw new Error(`Letterboxd returned HTTP ${response.status}. Try again later.`);
     return response.text;

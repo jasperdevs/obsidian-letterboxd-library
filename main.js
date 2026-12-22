@@ -801,6 +801,10 @@ var require_insights = __commonJS({
 var require_besties = __commonJS({
   "src/besties.cjs"(exports2, module2) {
     var MAX_AGE = 864e5;
+    var SEARCH_LIMIT = 20;
+    var SHOWN = 50;
+    var fansPath = (film) => `${film.path}fans/`;
+    var searchPath = (films) => `/search/members/${films.map((film) => `fan:${film.path.split("/")[2]}`).join("+")}/`;
     function parseFavorites2(html) {
       const doc = new DOMParser().parseFromString(html, "text/html");
       return [...doc.querySelectorAll("#favourites [data-item-link]")].map((el) => ({ path: el.dataset.itemLink, title: (el.dataset.itemName || "").replace(/\s+\(\d{4}\)$/, "") })).filter((film) => /^\/film\/[a-z0-9-]+\/$/.test(film.path) && film.title).slice(0, 4);
@@ -815,9 +819,16 @@ var require_besties = __commonJS({
       }
       return people;
     }
+    function parseFanCount(html) {
+      const label = new DOMParser().parseFromString(html, "text/html").querySelector('.tooltip[title$=" fans"], [title$="\xA0fans"]')?.getAttribute("title");
+      return Number((label || "").replace(/\D/g, "")) || 0;
+    }
     function combinations2(films) {
       const groups = [];
-      for (let mask = 1; mask < 1 << films.length; mask++) groups.push(films.filter((_, i) => mask & 1 << i));
+      for (let mask = 1; mask < 1 << films.length; mask++) {
+        const group = films.filter((_, i) => mask & 1 << i);
+        if (group.length > 1) groups.push(group);
+      }
       return groups.sort((a, b) => b.length - a.length);
     }
     var Besties2 = class {
@@ -845,17 +856,24 @@ var require_besties = __commonJS({
         this.error = "";
         this.draw();
         try {
-          const favorites = parseFavorites2(await p.fetchPublic(`/${username}/`)), groups = combinations2(favorites), people = /* @__PURE__ */ new Map();
-          const results = await this.tools.pool(groups, 3, (group) => p.fetchPublic(`/s/search/members/${group.map((film) => `fan:${film.path.split("/")[2]}`).join("+")}/`).then(parsePeople2));
-          results.forEach((found, i) => {
-            for (const person of found) {
-              if (person.username === username) continue;
-              if (!people.has(person.username)) people.set(person.username, { ...person, shared: [] });
-              const { shared } = people.get(person.username);
-              for (const { path } of groups[i]) if (!shared.includes(path)) shared.push(path);
-            }
+          const favorites = parseFavorites2(await p.fetchPublic(`/${username}/`)), people = /* @__PURE__ */ new Map(), more = {};
+          let fans = 0;
+          const searches = combinations2(favorites).map((films) => ({ films, path: `/s${searchPath(films)}` }));
+          for (const film of favorites) searches.push({ films: [film], path: fansPath(film) });
+          const results = await this.tools.pool(searches, 4, async ({ films, path }) => {
+            const html = await p.fetchPublic(path), found = parsePeople2(html);
+            if (films.length === 1) fans += parseFanCount(html);
+            else if (found.length >= SEARCH_LIMIT) more[films.length] = true;
+            return found;
           });
-          await p.saveBesties({ username, favorites, people: [...people.values()], lastSync: (/* @__PURE__ */ new Date()).toISOString() });
+          for (let place = 0; place < Math.max(0, ...results.map((found) => found.length)); place++) results.forEach((found, i) => {
+            const person = found[place];
+            if (!person || person.username === username) return;
+            if (!people.has(person.username)) people.set(person.username, { ...person, shared: [] });
+            const { shared } = people.get(person.username);
+            for (const { path } of searches[i].films) if (!shared.includes(path)) shared.push(path);
+          });
+          await p.saveBesties({ username, favorites, people: [...people.values()], fans, more, lastSync: (/* @__PURE__ */ new Date()).toISOString() });
         } catch (error) {
           this.error = error.message || "Letterboxd could not be read.";
         } finally {
@@ -901,9 +919,11 @@ var require_besties = __commonJS({
           block.render();
         });
       const found = sharing(chosen);
-      wrap.createDiv({ cls: "lb-bestie-total", text: besties.busy ? "Updating\u2026" : `${found.length} ${found.length === 1 ? "person" : "people"}`, attr: { role: "status", "aria-live": "polite" } });
+      const shown = found.slice(0, SHOWN), all = chosen === 1 ? Math.max(data.fans, found.length) : found.length;
+      const amount = `${chosen === 1 && data.fans ? "about " : ""}${all.toLocaleString()}${data.more[chosen] ? "+" : ""} ${all === 1 ? "person" : "people"}`;
+      wrap.createDiv({ cls: "lb-bestie-total", text: besties.busy ? "Updating\u2026" : all > shown.length ? `Showing ${shown.length} of ${amount}` : amount, attr: { role: "status", "aria-live": "polite" } });
       if (!found.length) message(`Nobody found with ${chosen === favorites.length && chosen > 1 ? `all ${chosen}` : chosen} of your favorites.`);
-      for (const person of found) {
+      for (const person of shown) {
         const row = wrap.createEl("a", { cls: "lb-person", href: `https://letterboxd.com/${person.username}/`, attr: { target: "_blank", rel: "noopener noreferrer" } });
         const face = row.createDiv({ cls: "lb-avatar" }), src = p.settings.showPosters && besties.tools.image(person.avatar, 80, 80);
         if (src) face.createEl("img", { attr: { src, alt: "", loading: "lazy", referrerpolicy: "no-referrer" } }).addEventListener("error", (event) => event.target.remove(), { once: true });
@@ -911,8 +931,14 @@ var require_besties = __commonJS({
         caption.createDiv({ text: person.name });
         caption.createDiv({ text: favorites.filter((film) => person.shared.includes(film.path)).map((film) => film.title).join(", "), cls: "lb-film-meta" });
       }
+      if (all <= shown.length && !data.more[chosen]) return;
+      const links = wrap.createDiv({ cls: "lb-bestie-links" });
+      links.createDiv({ text: "Show all on Letterboxd" });
+      const groups = chosen === 1 ? favorites.map((film) => [film]) : combinations2(favorites).filter((group) => group.length === chosen);
+      for (const group of groups)
+        links.createEl("a", { text: group.map((film) => film.title).join(" + "), href: `https://letterboxd.com${group.length === 1 ? fansPath(group[0]) : searchPath(group)}`, attr: { target: "_blank", rel: "noopener noreferrer" } });
     }
-    module2.exports = { Besties: Besties2, renderBesties: renderBesties2, parseFavorites: parseFavorites2, parsePeople: parsePeople2, combinations: combinations2 };
+    module2.exports = { Besties: Besties2, renderBesties: renderBesties2, parseFavorites: parseFavorites2, parsePeople: parsePeople2, parseFanCount, combinations: combinations2 };
   }
 });
 
@@ -2490,9 +2516,9 @@ module.exports = class LetterboxdLibrary extends Plugin {
       this.data.besties = besties;
     });
   }
-  // Reads your public profile and Letterboxd's member search, only for the Besties tab.
+  // Reads your public profile, film fans and Letterboxd's member search, only for the Besties tab.
   async fetchPublic(path) {
-    if (!/^\/[a-z0-9_]{1,40}\/$/.test(path) && !/^\/s\/search\/members\/fan:[a-z0-9-]+(?:\+fan:[a-z0-9-]+){0,3}\/$/.test(path)) throw new Error("Unexpected Letterboxd URL.");
+    if (!/^\/[a-z0-9_]{1,40}\/$/.test(path) && !/^\/film\/[a-z0-9-]+\/fans\/$/.test(path) && !/^\/s\/search\/members\/fan:[a-z0-9-]+(?:\+fan:[a-z0-9-]+){1,3}\/$/.test(path)) throw new Error("Unexpected Letterboxd URL.");
     const response = await requestUrl({ url: `https://letterboxd.com${path}`, throw: false });
     if (response.status !== 200) throw new Error(`Letterboxd returned HTTP ${response.status}. Try again later.`);
     return response.text;
