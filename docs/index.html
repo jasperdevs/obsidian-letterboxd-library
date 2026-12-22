@@ -4,25 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Letterboxd Library - Letterboxd films, watchlist and stats in Obsidian</title>
-<meta name="description" content="A free Obsidian plugin that shows your watched Letterboxd films, your watchlist and your stats inside your vault. Desktop and mobile.">
+<meta name="description" content="A free Obsidian plugin that brings your Letterboxd films, ratings, reviews, watchlist and stats into your vault. Desktop and mobile.">
 <meta property="og:title" content="Letterboxd Library for Obsidian">
 <meta property="og:description" content="Your watched Letterboxd films, watchlist and stats inside Obsidian.">
 <meta property="og:image" content="https://jasperdevs.github.io/obsidian-letterboxd-library/assets/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/png" sizes="96x96" href="assets/favicon-96.png">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="preconnect" href="https://rsms.me" crossorigin>
+<link rel="stylesheet" href="https://rsms.me/inter/inter.css">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="demo.css">
 <script>document.documentElement.dataset.theme = localStorage.getItem('theme') || 'dark';</script>
 </head>
 <body>
 
 <nav class="navbar">
   <div class="container nav-wrapper">
-    <a class="nav-brand" href="#top"><img src="assets/logo.png" alt="" width="32" height="32"><span>Letterboxd Library</span></a>
+    <a class="nav-brand" href="#top"><img src="assets/logo.webp" alt="" width="32" height="32"><span>Letterboxd Library</span></a>
     <ul class="nav-links">
-      <li><a href="#showcase">Showcase</a></li>
+      <li><a href="#demo">Demo</a></li>
       <li><a href="#features">Features</a></li>
-      <li><a href="#installation">Installation</a></li>
+      <li><a href="#installation">Install</a></li>
       <li><a href="#faq">FAQ</a></li>
     </ul>
     <div class="nav-actions">
@@ -42,137 +45,203 @@
 
 <section class="hero">
   <div class="container">
-    <div class="hero-content">
-      <h1 class="hero-title">Letterboxd library for Obsidian</h1>
-      <p class="hero-subtitle">Browse your watched films, your watchlist and your stats inside Obsidian. It needs a public Letterboxd username or your Letterboxd export.</p>
-      <div class="hero-actions">
-        <a class="btn btn-primary" href="obsidian://show-plugin?id=letterboxd-library">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
-          <span>Install in Obsidian</span>
-        </a>
-        <a class="btn btn-secondary" href="https://github.com/jasperdevs/obsidian-letterboxd-library#readme">View documentation</a>
-      </div>
-      <div class="hero-stats">
-        <div class="stat"><span class="stat-value">Free</span><span class="stat-label">Open source</span></div>
-        <div class="stat-divider"></div>
-        <div class="stat"><span class="stat-value">MIT</span><span class="stat-label">License</span></div>
-        <div class="stat-divider"></div>
-        <div class="stat"><span class="stat-value">Mobile</span><span class="stat-label">iOS and Android</span></div>
+    <h1 class="hero-title">Your <span class="c-orange">films</span>, <span class="c-green">ratings</span> and <span class="c-blue">reviews</span>. <span class="hero-line">In Obsidian.</span></h1>
+    <div class="hero-row">
+      <p class="hero-subtitle">Letterboxd Library keeps your watched films, watchlist and stats in your vault, next to your notes. All it needs is your username or your Letterboxd export.</p>
+      <div class="hero-side">
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="obsidian://show-plugin?id=letterboxd-library">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+            <span>Install in Obsidian</span>
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/jasperdevs/obsidian-letterboxd-library#readme">View documentation</a>
+        </div>
+        <p class="hero-meta">Free and open source. Desktop, iOS and Android.</p>
       </div>
     </div>
-    <div class="hero-visual">
-      <img src="assets/hero.png" alt="Letterboxd Library open in an Obsidian note, listing watched films with posters and ratings" width="1152" height="1152">
+  </div>
+
+  <div class="container" id="demo">
+    <div class="app">
+      <div class="app-bar" aria-hidden="true">
+        <i></i><i></i><i></i>
+        <span class="app-tab"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></svg>Letterboxd</span>
+      </div>
+      <div class="app-body">
+        <div class="app-files" aria-hidden="true">
+          <b>Film vault</b>
+          <span class="folder">Films</span>
+          <span class="file on">Letterboxd</span>
+          <span class="file">Reviews in progress</span>
+          <span class="file">Director deep dives</span>
+          <span class="folder shut">Journal</span>
+          <span class="folder shut">Screenwriting</span>
+          <span class="folder shut">Reading</span>
+        </div>
+        <div class="lb" id="lb">
+          <div class="lb-tabs" role="tablist" aria-label="Library demo">
+            <button role="tab" type="button" id="tab-library" data-tab="library" aria-controls="lb-panel" aria-selected="true">Library</button>
+            <button role="tab" type="button" id="tab-watchlist" data-tab="watchlist" aria-controls="lb-panel" aria-selected="false" tabindex="-1">Watchlist</button>
+            <button role="tab" type="button" id="tab-stats" data-tab="stats" aria-controls="lb-panel" aria-selected="false" tabindex="-1">Stats</button>
+          </div>
+          <div id="lb-panel" role="tabpanel" aria-labelledby="tab-library">
+            <div class="lb-tools">
+              <input id="lb-search" type="search" placeholder="Search films" aria-label="Search films" autocomplete="off" spellcheck="false">
+              <select id="lb-sort" aria-label="Sort by"></select>
+              <button type="button" class="lb-button" id="lb-direction">Descending</button>
+              <button type="button" class="lb-button" id="lb-copy">Copy</button>
+              <button type="button" class="lb-button lb-accent" id="lb-pick" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 18h1.4a4 4 0 0 0 3.3-1.7l6.6-8.6A4 4 0 0 1 16.6 6H22"/><path d="m18 2 4 4-4 4M2 6h1.9a4 4 0 0 1 3.3 1.8l.6.9M22 18h-5.4a4 4 0 0 1-3.2-1.6l-.7-.9"/><path d="m18 14 4 4-4 4"/></svg>Pick a movie</button>
+            </div>
+            <div class="lb-status"><span id="lb-count" role="status" aria-live="polite"></span>
+              <span class="lb-layout" role="group" aria-label="Layout">
+                <button type="button" data-layout="list" aria-pressed="false" aria-label="List"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg></button>
+                <button type="button" data-layout="grid" aria-pressed="true" aria-label="Poster grid"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button>
+              </span>
+            </div>
+            <div id="lb-results"><noscript><img src="assets/app-library.png" alt="The library as a poster grid inside an Obsidian note" width="1860" height="1230"></noscript></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="app-note">This is a working demo with a few films. Search it, sort it, click a poster.</p>
+  </div>
+</section>
+
+<section class="search-section" id="features">
+  <div class="container">
+    <div class="section-header">
+      <h2 class="section-title">Search the way you <span class="c-green">think</span></h2>
+      <p class="section-subtitle">Mix ratings, decades, runtime, people and genres in one line. Small typos are forgiven. Click one to run it in the demo.</p>
+    </div>
+    <ul class="phrases" id="phrases">
+      <li><button type="button" data-query="4 stars 90s"><span class="phrase">4 stars 90s</span></button></li>
+      <li><button type="button" data-query="lynch under 2 hours"><span class="phrase">lynch under 2 hours</span></button></li>
+      <li><button type="button" data-query="genre:horror before 1980"><span class="phrase">genre:horror before 1980</span></button></li>
+      <li><button type="button" data-query="over 4 stars"><span class="phrase">over 4 stars</span></button></li>
+      <li><button type="button" data-query="unrated shorts"><span class="phrase">unrated shorts</span></button></li>
+      <li><button type="button" data-query="mullholand drive"><span class="phrase">mullholand drive</span></button></li>
+    </ul>
+  </div>
+</section>
+
+<section class="alt">
+  <div class="container split">
+    <div class="split-text">
+      <h2 class="section-title">Find your <span class="c-orange">Besties</span></h2>
+      <p class="section-subtitle">Besties looks for people on Letterboxd who love the same films as you. Choose how many of your four favorites you want in common, and it checks every combination.</p>
+      <p class="section-subtitle">Each result links to their profile. Not for you? Any tab except the library can be turned off.</p>
+    </div>
+    <div class="besties" id="besties">
+      <div class="besties-films" aria-hidden="true">
+        <img src="assets/posters/eraserhead.webp" alt="" width="320" height="480" loading="lazy">
+        <img src="assets/posters/mulholland-drive.webp" alt="" width="203" height="305" loading="lazy">
+        <img src="assets/posters/run-lola-run.webp" alt="" width="203" height="305" loading="lazy">
+        <img src="assets/posters/some-like-it-hot.webp" alt="" width="203" height="305" loading="lazy">
+      </div>
+      <div class="besties-choice" role="group" aria-label="Favorites in common">
+        <span>Favorites in common</span>
+        <button type="button" aria-pressed="false">1</button><button type="button" aria-pressed="false">2</button><button type="button" aria-pressed="true">3</button><button type="button" aria-pressed="false">4</button>
+      </div>
+      <p class="besties-count" id="besties-count" role="status"></p>
+      <div class="besties-groups" id="besties-groups"></div>
     </div>
   </div>
 </section>
 
-<section class="showcase" id="showcase">
-  <div class="container">
-    <div class="section-header">
-      <h2 class="section-title">Your film history,<br>next to your notes</h2>
-      <p class="section-subtitle">The library opens in the sidebar or inside a note. Everything is saved in your vault.</p>
-    </div>
-    <div class="showcase-grid">
-
-      <div class="showcase-item">
-        <div class="showcase-image"><img src="assets/app-watchlist.png" alt="The Watchlist tab with a picked film at the top" width="1860" height="1230" loading="lazy"></div>
-        <div class="showcase-content">
-          <h3><span class="c-orange">Watchlist</span> and <span class="c-green">Pick a movie</span></h3>
-          <p>Your public watchlist loads on every refresh.</p>
-          <ul class="showcase-features">
-            <li>Pick a movie chooses a random film for you</li>
-            <li>Filter to shorts and the pick is a short</li>
-            <li>Search, sort and copy the whole list</li>
-            <li>Import watchlist.csv if your profile is private</li>
-          </ul>
-        </div>
+<section>
+  <div class="container split flip">
+    <figure class="note">
+      <figcaption><span>Letterboxd private diary.md</span><span>Example</span></figcaption>
+      <div class="note-body">
+        <h3><span class="md">## </span><a href="https://letterboxd.com/film/eraserhead/" target="_blank" rel="noopener">Eraserhead (1977)</a></h3>
+        <h4><span class="md">#### </span>2026-12-08</h4>
+        <p>Third time, first time with headphones. The radiator hum never actually stops.</p>
+        <h4><span class="md">#### </span>2024-03-17</h4>
+        <p>Watched it alone. Did not sleep.</p>
       </div>
-
-      <div class="showcase-item reverse">
-        <div class="showcase-image"><img src="assets/app-stats.png" alt="The Stats tab with ratings and release-decade charts" width="1860" height="1230" loading="lazy"></div>
-        <div class="showcase-content">
-          <h3><span class="c-blue">Stats</span> from your ratings</h3>
-          <p>Click a bar to see the matching films.</p>
-          <ul class="showcase-features">
-            <li>Ratings and release decades</li>
-            <li>Your ratings compared with the Letterboxd average</li>
-            <li>Films logged per year</li>
-            <li>Total, average, longest and shortest runtime</li>
-          </ul>
-        </div>
-      </div>
-
-      <div class="showcase-item">
-        <div class="showcase-image portrait">
-          <img src="assets/phone-library.png" alt="The library on a phone" width="705" height="1386" loading="lazy">
-          <img src="assets/phone-watchlist.png" alt="The watchlist on a phone" width="705" height="1386" loading="lazy">
-        </div>
-        <div class="showcase-content">
-          <h3><span class="c-green">Desktop</span> and <span class="c-blue">mobile</span></h3>
-          <p>The same three tabs on iOS and Android.</p>
-          <ul class="showcase-features">
-            <li>Opens as a full-screen tab on phones</li>
-            <li>Import your export with the system file picker</li>
-            <li>Sidebar panel or note embed on desktop</li>
-          </ul>
-        </div>
-      </div>
-
+    </figure>
+    <div class="split-text">
+      <h2 class="section-title">A diary only <span class="c-blue">you</span> can read</h2>
+      <p class="section-subtitle">Turn on the private diary to write under any film. Entries are saved to a normal Markdown note in your vault and are never sent to Letterboxd.</p>
+      <p class="section-subtitle">It's your file: link to it, search it, or keep it if you ever remove the plugin.</p>
     </div>
   </div>
 </section>
 
-<section class="features-grid-section" id="features">
-  <div class="container">
-    <div class="section-header">
-      <h2 class="section-title">What's included</h2>
-      <p class="section-subtitle">The details are in the documentation on GitHub.</p>
+<section class="alt phones-section">
+  <div class="container split">
+    <div class="split-text">
+      <h2 class="section-title">The whole library, on your <span class="c-green">phone</span></h2>
+      <p class="section-subtitle">On iOS and Android it opens as a full-screen tab, with the same search, watchlist and stats. Import your export with the system file picker.</p>
     </div>
-    <div class="feature-grid">
-      <div class="feature-card"><div class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 7.5h4M3 12h18M3 16.5h4M17 7.5h4M17 16.5h4"/></svg></div><h3>Watched films</h3><p>Poster, release date, runtime, your rating and the Letterboxd average.</p></div>
-      <div class="feature-card"><div class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2Z"/></svg></div><h3>Watchlist</h3><p>Loaded from your public profile, or imported from your export.</p></div>
-      <div class="feature-card"><div class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 18h1.4a4 4 0 0 0 3.3-1.7l6.6-8.6A4 4 0 0 1 16.6 6H22"/><path d="m18 2 4 4-4 4M2 6h1.9a4 4 0 0 1 3.3 1.8l.6.9M22 18h-5.4a4 4 0 0 1-3.2-1.6l-.7-.9"/><path d="m18 14 4 4-4 4"/></svg></div><h3>Pick a movie</h3><p>A random film from the watchlist, following your search and type filter.</p></div>
-      <div class="feature-card"><div class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 16v-5M12 16V8M17 16v-8"/></svg></div><h3>Stats</h3><p>Ratings, decades, runtime, films per year and you vs Letterboxd.</p></div>
-      <div class="feature-card"><div class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 21-4.3-4.3"/><circle cx="11" cy="11" r="8"/></svg></div><h3>Search and filters</h3><p>Filter by type, rating and decade. Sort by date, title, runtime or rating.</p></div>
-      <div class="feature-card"><div class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></div><h3>Copy</h3><p>Titles and years grouped by star rating, for movies, shorts or both.</p></div>
-      <div class="feature-card"><div class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg></div><h3>Reviews and CSV export</h3><p>Review history from your export ZIP, and a CSV of the full library.</p></div>
-      <div class="feature-card"><div class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/></svg></div><h3>Fast refresh</h3><p>Only new films are fetched, so a refresh usually takes under a second.</p></div>
+    <div class="phones">
+      <img src="assets/phone-library.webp" alt="The library on a phone" width="705" height="1386" loading="lazy">
+      <img src="assets/phone-watchlist.webp" alt="The watchlist on a phone, with a film picked for tonight" width="705" height="1386" loading="lazy">
+      <img src="assets/phone-stats.webp" alt="Stats on a phone" width="705" height="1386" loading="lazy">
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="container">
+    <div class="section-header"><h2 class="section-title">Also in the box</h2></div>
+    <dl class="more">
+      <div><dt>Opens where you want it</dt><dd>Use the side panel, or put a <code>letterboxd-library</code> code block in any note.</dd></div>
+      <div><dt>Reviews and rewatches</dt><dd>Import your export ZIP for full history, watched dates and older reviews.</dd></div>
+      <div><dt>Copy by rating</dt><dd>One click copies your films as text, grouped by star rating.</dd></div>
+      <div><dt>List history</dt><dd>Up to five snapshots of your films and watchlist, ready to restore.</dd></div>
+      <div><dt>CSV export</dt><dd>Save the complete library to your vault, with or without ratings and reviews.</dd></div>
+      <div><dt>Private profiles</dt><dd>Import works without a public profile, including <code>watchlist.csv</code> on its own.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="alt privacy">
+  <div class="container split">
+    <h2 class="section-title">Everything stays in your vault</h2>
+    <div>
+      <p class="section-subtitle">No password, API key, telemetry or background polling. The plugin only contacts letterboxd.com and its poster CDN, and only when you refresh, show posters or open Besties.</p>
+      <p class="section-subtitle"><a class="link" href="https://github.com/jasperdevs/obsidian-letterboxd-library">Read the source on GitHub</a></p>
     </div>
   </div>
 </section>
 
 <section class="installation" id="installation">
   <div class="container">
-    <div class="section-header">
-      <h2 class="section-title">Get started in seconds</h2>
-    </div>
-    <div class="install-card">
-      <div class="install-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg></div>
-      <h3>Install from Obsidian</h3>
-      <ol class="install-steps">
-        <li>Open Settings → Community plugins</li>
-        <li>Search for "Letterboxd Library"</li>
-        <li>Click Install, then Enable</li>
-      </ol>
-      <div class="install-actions">
-        <a class="btn btn-primary" href="obsidian://show-plugin?id=letterboxd-library"><span>Install in Obsidian</span></a>
-        <a class="btn btn-secondary" href="https://github.com/jasperdevs/obsidian-letterboxd-library#readme">View documentation</a>
-      </div>
+    <div class="section-header"><h2 class="section-title">Set it up in a minute</h2></div>
+    <ol class="steps">
+      <li><h3>Install</h3><p>In Obsidian, open Settings → Community plugins → Browse. Search for Letterboxd Library, then install and enable it.</p></li>
+      <li><h3>Add your films</h3><p>Enter your Letterboxd username in the plugin settings and refresh, or import your export ZIP.</p></li>
+      <li><h3>Open it</h3><p>Click the film icon in the ribbon, or run Open library from the command palette.</p></li>
+    </ol>
+    <div class="install-actions">
+      <a class="btn btn-primary" href="obsidian://show-plugin?id=letterboxd-library"><span>Install in Obsidian</span></a>
+      <span class="hero-meta">Needs Obsidian 1.7.2 or newer.</span>
     </div>
   </div>
 </section>
 
+<dialog class="film" id="film" aria-labelledby="film-title">
+  <img id="film-poster" alt="" width="320" height="480">
+  <div>
+    <h2 id="film-title"></h2>
+    <p id="film-meta"></p>
+    <dl id="film-facts"></dl>
+    <form method="dialog"><button class="lb-button">Close</button></form>
+  </div>
+</dialog>
+
 <section class="faq" id="faq">
   <div class="container">
     <div class="section-header">
-      <h2 class="section-title">Frequently asked questions</h2>
+      <h2 class="section-title">Questions</h2>
     </div>
     <div class="faq-list">
       <details class="faq-item"><summary>Is this an official Letterboxd plugin?</summary><p>No. It is an independent open-source plugin and is not affiliated with or endorsed by Letterboxd. It reads the same public profile pages you can open in a browser.</p></details>
       <details class="faq-item"><summary>Do I need a Letterboxd password or API key?</summary><p>No. Enter a public username and refresh. You can also import the export ZIP from your Letterboxd account settings, which adds older reviews and diary dates.</p></details>
       <details class="faq-item"><summary>Does it work with a private profile or watchlist?</summary><p>Yes, by import. Choose your Letterboxd export ZIP, or only watchlist.csv, under Settings → Letterboxd Library → Import export.</p></details>
       <details class="faq-item"><summary>Does it work on mobile?</summary><p>Yes, on iOS and Android. The library opens as a full-screen tab.</p></details>
-      <details class="faq-item"><summary>Where is my data stored?</summary><p>In the plugin's data file inside your vault. There is no server and no telemetry. If your sync service syncs plugin data, the library syncs with it.</p></details>
+      <details class="faq-item"><summary>Where is my data stored?</summary><p>In the plugin's data file inside your vault. If your sync service syncs plugin data, the library syncs with it. The private diary is an ordinary note.</p></details>
       <details class="faq-item"><summary>Is it free?</summary><p>Yes. It is free and MIT licensed. The source code is on GitHub.</p></details>
     </div>
   </div>
@@ -184,16 +253,18 @@
   <div class="container">
     <div class="footer-grid">
       <div class="footer-brand">
-        <a class="nav-brand" href="#top"><img src="assets/logo.png" alt="" width="32" height="32"><span>Letterboxd Library</span></a>
+        <a class="nav-brand" href="#top"><img src="assets/logo.webp" alt="" width="32" height="32"><span>Letterboxd Library</span></a>
         <p>Letterboxd films, watchlist and stats in Obsidian</p>
       </div>
-      <div class="footer-col"><h4>Product</h4><a href="#features">Features</a><a href="#showcase">Showcase</a><a href="#installation">Installation</a><a href="#faq">FAQ</a><a href="https://github.com/jasperdevs/obsidian-letterboxd-library/releases">Changelog</a></div>
+      <div class="footer-col"><h4>Product</h4><a href="#demo">Demo</a><a href="#features">Features</a><a href="#installation">Install</a><a href="#faq">FAQ</a><a href="https://github.com/jasperdevs/obsidian-letterboxd-library/releases">Changelog</a></div>
       <div class="footer-col"><h4>Resources</h4><a href="https://github.com/jasperdevs/obsidian-letterboxd-library#readme">Documentation</a><a href="https://github.com/jasperdevs/obsidian-letterboxd-library">GitHub</a><a href="https://github.com/jasperdevs/obsidian-letterboxd-library/issues">Report an issue</a></div>
     </div>
-    <p class="footer-note">MIT licensed. Not affiliated with or endorsed by Letterboxd or Obsidian.</p>
+    <p class="footer-note">MIT licensed. Not affiliated with or endorsed by Letterboxd or Obsidian. Posters belong to their rights holders.</p>
   </div>
 </footer>
 
+<script src="search.js" defer></script>
+<script src="demo.js" defer></script>
 <script src="site.js" defer></script>
 </body>
 </html>
