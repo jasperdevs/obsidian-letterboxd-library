@@ -784,10 +784,24 @@ var require_search = __commonJS({
       return last[b.length] <= limit;
     }
     var matches = (entry, word) => entry.title.includes(word) || entry.genres.includes(word) || word.length > 2 && entry.people.some((name) => name.startsWith(word));
-    function nearly(entry, word) {
-      if (matches(entry, word)) return true;
-      const limit = word.length > 7 ? 2 : word.length > 3 ? 1 : 0;
-      return limit > 0 && [...entry.tokens, ...entry.people, ...entry.genres].some((token) => within(word, token, limit) || token.length > word.length && word.length > 4 && within(word, token.slice(0, word.length), limit));
+    function nearMatcher() {
+      const compared = /* @__PURE__ */ new Map();
+      return (entry, word) => {
+        if (matches(entry, word)) return true;
+        const limit = word.length > 7 ? 2 : word.length > 3 ? 1 : 0;
+        if (!limit) return false;
+        if (!compared.has(word)) compared.set(word, /* @__PURE__ */ new Map());
+        const known = compared.get(word), near = (token) => {
+          if (!known.has(token)) known.set(token, within(word, token, limit) || token.length > word.length && word.length > 4 && within(word, token.slice(0, word.length), limit));
+          return known.get(token);
+        };
+        return entry.tokens.some(near) || entry.people.some(near) || entry.genres.some(near);
+      };
+    }
+    function prepareSearch2(films, start = 0) {
+      const end = Math.min(films.length, start + 250);
+      for (let i = start; i < end; i++) index(films[i]);
+      if (end < films.length) setTimeout(() => prepareSearch2(films, end));
     }
     function searchFilms2(films, query, options) {
       const literal = clean(query);
@@ -797,9 +811,9 @@ var require_search = __commonJS({
       const usable = conditions.length || words.length;
       const exact = usable ? find(matches) : films.filter((film) => film.title.includes(query.trim()));
       const close = !exact.length && words.length > 0;
-      return { films: close ? find(nearly) : exact, labels: conditions.map((condition) => condition.label), close };
+      return { films: close ? find(nearMatcher()) : exact, labels: conditions.map((condition) => condition.label), close };
     }
-    module2.exports = { searchFilms: searchFilms2, clean };
+    module2.exports = { searchFilms: searchFilms2, prepareSearch: prepareSearch2, clean };
   }
 });
 
@@ -1054,7 +1068,7 @@ var { inflateSync: inflateSync2 } = (init_inflate(), __toCommonJS(inflate_export
 var { INTRO, parseDiary, changeDiary, findFilm, renderDiary, today } = require_diary();
 var { FilmNotes, filmNote, noteName, renderNoteButton } = require_film_notes();
 var NoteSuggest = require_note_suggest();
-var { searchFilms } = require_search();
+var { searchFilms, prepareSearch } = require_search();
 var { insights, topNames, renderGroups } = require_insights();
 var { Besties, renderBesties, parseFavorites, parsePeople, combinations } = require_besties();
 var PAGE_SIZES = [25, 50, 100, 0];
@@ -1070,7 +1084,9 @@ var BACKFILL_PER_REFRESH = 500;
 var HISTORY_LIMIT = 5;
 var DETAIL_FAILURE_LIMIT = 12;
 var EARLY_SAVE_SIZE = 25;
-var LIST_BATCH = 100;
+var LIST_BATCH = 25;
+var LARGE_LIBRARY = 1500;
+var TYPING_PAUSE = 120;
 var UNREADABLE_LIMIT = 5;
 var FILM_PATH = /^\/film\/[a-z0-9][a-z0-9:_-]*\/$/;
 var FILM_LINK = /^https:\/\/(?:boxd\.it\/[A-Za-z0-9]+|letterboxd\.com\/film\/[a-z0-9][a-z0-9:_-]*\/?)$/;
@@ -1714,7 +1730,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
       while (drawn < end) add(films[drawn++]);
       this.drawn = drawn;
       if (drawn === films.length) return;
-      this.listObserver.observe(list.children[drawn - 30]);
+      this.listObserver.observe(list.children[Math.max(0, drawn - 10)]);
       this.listObserver.observe(list.lastElementChild);
     };
     if (Observer) this.listObserver = new Observer((entries) => {
@@ -1775,6 +1791,18 @@ var LibraryBlock = class extends MarkdownRenderChild {
       if (!p.syncing) for (const [text2, action] of [["Refresh", () => p.refresh()], ["Import export", () => p.chooseImport()]]) empty.createEl("button", { text: text2 }).addEventListener("click", action);
     }
     if (p.data.lastSync) root.createDiv({ text: `Updated ${new Date(p.data.lastSync).toLocaleDateString()}`, cls: "lb-updated" });
+  }
+  onSearch(input, films, read, draw) {
+    let waiting;
+    input.addEventListener("focus", () => prepareSearch(films), { once: true });
+    input.addEventListener("input", () => {
+      read();
+      clearTimeout(waiting);
+      if (films.length < LARGE_LIBRARY) draw();
+      else waiting = setTimeout(() => {
+        if (input.isConnected) draw();
+      }, TYPING_PAUSE);
+    });
   }
   // Shows what a search was understood as, and says so when nothing matched exactly.
   searchNote({ labels, close }) {
@@ -2030,11 +2058,10 @@ var LibraryBlock = class extends MarkdownRenderChild {
       this.page = 0;
       await p.saveSettings({ pageSize: pageSize(Number(sizeSelect.value)) });
     });
-    search.addEventListener("input", () => {
+    this.onSearch(search, films, () => {
       this.query = search.value;
       this.page = 0;
-      draw();
-    });
+    }, draw);
     filter.addEventListener("change", () => {
       this.filter = filter.value;
       this.page = 0;
@@ -2276,11 +2303,10 @@ var LibraryBlock = class extends MarkdownRenderChild {
     };
     previous.addEventListener("click", () => changePage(this.page - 1));
     next.addEventListener("click", () => changePage(this.page + 1));
-    search.addEventListener("input", () => {
+    this.onSearch(search, films, () => {
       this.watchQuery = search.value;
       this.page = 0;
-      draw();
-    });
+    }, draw);
     sort.addEventListener("change", () => {
       this.watchSort = sort.value;
       this.page = 0;
@@ -2442,7 +2468,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
       return null;
     }) || {};
     this.useSaved(saved);
-    await this.backUpLists(this.data).catch(() => new Notice("Letterboxd list history could not be saved."));
+    if (!await this.app.vault.adapter?.exists(this.listHistoryPath)) await this.backUpLists(this.data).catch(() => new Notice("Letterboxd list history could not be saved."));
     this.addSettingTab(new LibrarySettings(this.app, this));
     this.registerView(LIBRARY_VIEW, (leaf) => new LibraryView(leaf, this));
     this.registerMarkdownCodeBlockProcessor("letterboxd-library", (_source, el, ctx) => ctx.addChild(new LibraryBlock(el, this)));
@@ -2653,18 +2679,19 @@ module.exports = class LetterboxdLibrary extends Plugin {
     const { films, username, lastSync, watchlist } = data;
     const snapshot = { films, username, lastSync, watchlist, account: data.settings?.username ?? username, savedAt: (/* @__PURE__ */ new Date()).toISOString() };
     if (await adapter.exists(path)) {
-      const raw = await adapter.read(path);
-      try {
-        parseListHistory(raw);
-      } catch {
-        await adapter.write(path.replace(/\.json$/, "-damaged.json"), raw);
-        await adapter.write(path, "[]");
-      }
-      await adapter.process(path, (raw2) => {
-        const history = parseListHistory(raw2);
+      let damaged = null;
+      await adapter.process(path, (raw) => {
+        let history;
+        try {
+          history = parseListHistory(raw);
+        } catch {
+          damaged = raw;
+          history = [];
+        }
         if (history.length && listMembership(history[0]) === listMembership(snapshot)) history.shift();
         return JSON.stringify([snapshot, ...history].slice(0, HISTORY_LIMIT));
       });
+      if (damaged !== null) await adapter.write(path.replace(/\.json$/, "-damaged.json"), damaged);
     } else await adapter.write(path, JSON.stringify([snapshot]));
     this.backedUpData = data;
   }

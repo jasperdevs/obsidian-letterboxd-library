@@ -4,7 +4,7 @@ const { inflateSync } = require('./inflate.mjs');
 const { INTRO, parseDiary, changeDiary, findFilm, renderDiary, today } = require('./diary.cjs');
 const { FilmNotes, filmNote, noteName, renderNoteButton } = require('./film-notes.cjs');
 const NoteSuggest = require('./note-suggest.cjs');
-const { searchFilms } = require('./search.cjs');
+const { searchFilms, prepareSearch } = require('./search.cjs');
 const { insights, topNames, renderGroups } = require('./insights.cjs');
 const { Besties, renderBesties, parseFavorites, parsePeople, combinations } = require('./besties.cjs');
 const PAGE_SIZES = [25, 50, 100, 0];
@@ -24,7 +24,10 @@ const HISTORY_LIMIT = 5;
 const DETAIL_FAILURE_LIMIT = 12;
 // With more films than this to look up, the list is saved and shown before their details load.
 const EARLY_SAVE_SIZE = 25;
-const LIST_BATCH = 100;
+const LIST_BATCH = 25;
+// Larger libraries wait for a pause in typing before the list is redrawn.
+const LARGE_LIBRARY = 1500;
+const TYPING_PAUSE = 120;
 // Posters that cannot be read are skipped. More than this many means the page itself has changed.
 const UNREADABLE_LIMIT = 5;
 // Most film links use a name, but some use an ID, such as /film/film:30998/.
@@ -566,8 +569,8 @@ class LibraryBlock extends MarkdownRenderChild {
       while(drawn < end)add(films[drawn++]);
       this.drawn = drawn;
       if(drawn === films.length)return;
-      // One film before the end loads the next batch early; the last one covers jumping straight to the bottom.
-      this.listObserver.observe(list.children[drawn-30]); this.listObserver.observe(list.lastElementChild);
+      // A film before the end loads the next batch early; the last one covers jumping straight to the bottom.
+      this.listObserver.observe(list.children[Math.max(0, drawn-10)]); this.listObserver.observe(list.lastElementChild);
     };
     if(Observer)this.listObserver = new Observer(entries => {
       if(!entries.some(entry => entry.isIntersecting))return;
@@ -614,6 +617,15 @@ class LibraryBlock extends MarkdownRenderChild {
       if(!p.syncing)for(const [text,action] of [['Refresh',() => p.refresh()],['Import export',() => p.chooseImport()]])empty.createEl('button', { text }).addEventListener('click', action);
     }
     if (p.data.lastSync) root.createDiv({ text: `Updated ${new Date(p.data.lastSync).toLocaleDateString()}`, cls: 'lb-updated' });
+  }
+  onSearch(input, films, read, draw) {
+    let waiting;
+    input.addEventListener('focus', () => prepareSearch(films), { once: true });
+    input.addEventListener('input', () => {
+      read(); clearTimeout(waiting);
+      if(films.length < LARGE_LIBRARY)draw();
+      else waiting = setTimeout(() => { if(input.isConnected)draw(); }, TYPING_PAUSE);
+    });
   }
   // Shows what a search was understood as, and says so when nothing matched exactly.
   searchNote({ labels, close }) { return [close ? 'closest matches' : '', ...labels].filter(Boolean).map(label => ` · ${label}`).join(''); }
@@ -788,7 +800,7 @@ class LibraryBlock extends MarkdownRenderChild {
     next.addEventListener('click',()=>changePage(this.page+1));
     pageSelect.addEventListener('change',()=>changePage(Number(pageSelect.value)));
     sizeSelect.addEventListener('change',async()=>{this.page=0;await p.saveSettings({pageSize:pageSize(Number(sizeSelect.value))});});
-    search.addEventListener('input', () => { this.query = search.value; this.page=0; draw(); });
+    this.onSearch(search, films, () => { this.query = search.value; this.page=0; }, draw);
     filter.addEventListener('change', () => { this.filter = filter.value; this.page=0; draw(); });
     sort.addEventListener('change', () => { this.sort = sort.value; this.page=0; draw(); });
     direction.addEventListener('change',()=>{this.direction=direction.value;this.page=0;draw();});
@@ -994,7 +1006,7 @@ class LibraryBlock extends MarkdownRenderChild {
     const changePage = value => { this.page = value; draw(); heading.scrollIntoView?.({ block: 'start' }); };
     previous.addEventListener('click', () => changePage(this.page-1));
     next.addEventListener('click', () => changePage(this.page+1));
-    search.addEventListener('input', () => { this.watchQuery = search.value; this.page = 0; draw(); });
+    this.onSearch(search, films, () => { this.watchQuery = search.value; this.page = 0; }, draw);
     sort.addEventListener('change', () => { this.watchSort = sort.value; this.page = 0; draw(); });
     direction.addEventListener('change', () => { this.watchDirection = direction.value; this.page = 0; draw(); });
     type.addEventListener('change', () => { this.watchType = type.value; this.page = 0; draw(); });
@@ -1087,7 +1099,8 @@ module.exports = class LetterboxdLibrary extends Plugin {
     this.unloaded=false; this.blocks = new Set(); this.besties = new Besties(this, { pool, image: smallPoster }); this.openFiles = new WeakMap(); this.filmNotes = new FilmNotes(this.app); this.diary = parseDiary(''); this.diaryDrafts = new Map(); this.syncing = false; this.error = ''; this.progress = '';
     const saved = await this.loadData().catch(() => { new Notice('Letterboxd Library data could not be read. Open List history to restore a backup.'); return null; }) || {};
     this.useSaved(saved);
-    await this.backUpLists(this.data).catch(() => new Notice('Letterboxd list history could not be saved.'));
+    // Later changes back up the lists before replacing them, so starting up only has to when there is no history yet.
+    if(!await this.app.vault.adapter?.exists(this.listHistoryPath))await this.backUpLists(this.data).catch(() => new Notice('Letterboxd list history could not be saved.'));
     this.addSettingTab(new LibrarySettings(this.app, this));
     this.registerView(LIBRARY_VIEW,leaf=>new LibraryView(leaf,this));
     this.registerMarkdownCodeBlockProcessor('letterboxd-library', (_source,el,ctx) => ctx.addChild(new LibraryBlock(el,this)));
@@ -1256,14 +1269,15 @@ module.exports = class LetterboxdLibrary extends Plugin {
     const {films, username, lastSync, watchlist} = data;
     const snapshot = { films, username, lastSync, watchlist, account: data.settings?.username ?? username, savedAt: new Date().toISOString() };
     if(await adapter.exists(path)) {
-      const raw = await adapter.read(path);
-      // A file cut short by a crash or sync conflict is set aside, so it cannot block every later refresh.
-      try { parseListHistory(raw); } catch { await adapter.write(path.replace(/\.json$/, '-damaged.json'), raw); await adapter.write(path, '[]'); }
+      let damaged = null;
       await adapter.process(path, raw => {
-        const history = parseListHistory(raw);
+        let history;
+        // A file cut short by a crash or sync conflict is set aside, so it cannot block every later refresh.
+        try { history = parseListHistory(raw); } catch { damaged = raw; history = []; }
         if(history.length && listMembership(history[0]) === listMembership(snapshot))history.shift();
         return JSON.stringify([snapshot, ...history].slice(0, HISTORY_LIMIT));
       });
+      if(damaged !== null)await adapter.write(path.replace(/\.json$/, '-damaged.json'), damaged);
     } else await adapter.write(path, JSON.stringify([snapshot]));
     this.backedUpData = data;
   }

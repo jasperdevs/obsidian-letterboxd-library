@@ -577,6 +577,16 @@ test('a damaged list history is set aside instead of blocking refreshes',async()
   assert.equal(await h.plugin.refresh(),true);assert.equal(await h.plugin.refresh(),true);
   assert.equal(h.files.get(LISTS.replace('.json','-damaged.json')),'[{"films":');assert.equal(JSON.parse(h.files.get(LISTS))[0].films.length,3);
 });
+test('starting up leaves an existing list history alone',async()=>{
+  const h=await loaded(),before=h.files.get(LISTS);h.app.vault.adapter.process=async()=>{throw new Error('should not rewrite');};
+  await h.plugin.onload();assert.equal(h.files.get(LISTS),before);assert.doesNotMatch(h.notices.at(-1) || '',/history/);
+});
+test('large libraries wait for a pause in typing before redrawing',async()=>{
+  const h=await loaded();h.plugin.data.films=Array.from({length:2000},(_,i)=>({title:`Film ${i}`,year:2020,path:`/film/film-${i}/`,loggedDate:'2026-01-01'}));
+  const root=h.render(),search=root.querySelector('input[type=search]'),count=()=>root.querySelector('.lb-result-count').textContent;search.dispatchEvent(new h.dom.window.Event('focus'));
+  for(const value of ['Film 19','Film 1999']){search.value=value;search.dispatchEvent(new h.dom.window.Event('input'));}
+  assert.equal(count(),'2000 films');await new Promise(done=>setTimeout(done,180));assert.equal(count(),'1 film');
+});
 test('a request that never answers does not block refreshing for good',async()=>{
   const h=await loaded();h.app.requestTimeout=5;h.routes.set('https://letterboxd.com/reader_one/films/by/date/',()=>new Promise(()=>{}));
   assert.equal(await h.plugin.refresh(),false);assert.match(h.notices.at(-1),/did not respond/);assert.equal(h.plugin.syncing,false);
@@ -750,9 +760,9 @@ test('long lists are drawn in batches while scrolling and keep their length on r
   h.dom.window.IntersectionObserver=class {constructor(callback){this.callback=callback;this.targets=[];observers.push(this);}observe(el){this.targets.push(el);}disconnect(){this.targets=[];}};
   h.plugin.data.films=Array.from({length:250},(_,i)=>({title:`Film ${i}`,year:2020,path:`/film/film-${i}/`,loggedDate:'2026-01-01'}));h.plugin.settings.pageSize=0;
   const root=h.render(),rows=()=>root.querySelectorAll('.lb-film').length,scroll=()=>observers.at(-1).callback([{isIntersecting:true}]);
-  assert.equal(rows(),100);scroll();assert.equal(rows(),200);h.plugin.redraw();assert.equal(rows(),200);
-  scroll();assert.equal(rows(),250);assert.equal(observers.at(-1).targets.length,0);assert.equal(new Set([...root.querySelectorAll('.lb-film-title')].map(el=>el.textContent)).size,250);
-  const search=root.querySelector('input[type=search]');search.value='Film';search.dispatchEvent(new h.dom.window.Event('input'));assert.equal(rows(),100);
+  assert.equal(rows(),25);scroll();assert.equal(rows(),50);h.plugin.redraw();assert.equal(rows(),50);
+  for(let i=0;i<8;i++)scroll();assert.equal(rows(),250);assert.equal(observers.at(-1).targets.length,0);assert.equal(new Set([...root.querySelectorAll('.lb-film-title')].map(el=>el.textContent)).size,250);
+  const search=root.querySelector('input[type=search]');search.value='Film';search.dispatchEvent(new h.dom.window.Event('input'));assert.equal(rows(),25);
 });
 test('besties groups people by how many favorites they share',async()=>{
   const h=await loaded(),url=p=>`https://letterboxd.com${p}`,page=text=>({status:200,text});

@@ -78,10 +78,26 @@ function within(a, b, limit) {
   return last[b.length] <= limit;
 }
 const matches = (entry, word) => entry.title.includes(word) || entry.genres.includes(word) || word.length > 2 && entry.people.some(name => name.startsWith(word));
-function nearly(entry, word) {
-  if(matches(entry, word))return true;
-  const limit = word.length > 7 ? 2 : word.length > 3 ? 1 : 0;
-  return limit > 0 && [...entry.tokens, ...entry.people, ...entry.genres].some(token => within(word, token, limit) || token.length > word.length && word.length > 4 && within(word, token.slice(0, word.length), limit));
+// Films share many words and names, so each one is compared with a typed word only once per search.
+function nearMatcher() {
+  const compared = new Map();
+  return (entry, word) => {
+    if(matches(entry, word))return true;
+    const limit = word.length > 7 ? 2 : word.length > 3 ? 1 : 0;
+    if(!limit)return false;
+    if(!compared.has(word))compared.set(word, new Map());
+    const known = compared.get(word), near = token => {
+      if(!known.has(token))known.set(token, within(word, token, limit) || token.length > word.length && word.length > 4 && within(word, token.slice(0, word.length), limit));
+      return known.get(token);
+    };
+    return entry.tokens.some(near) || entry.people.some(near) || entry.genres.some(near);
+  };
+}
+// Prepares films for searching a few at a time, so the first letter typed is as quick as the rest.
+function prepareSearch(films, start = 0) {
+  const end = Math.min(films.length, start+250);
+  for(let i=start;i<end;i++)index(films[i]);
+  if(end < films.length)setTimeout(() => prepareSearch(films, end));
 }
 // Returns the matching films, what the search was understood as, and whether only near matches were found.
 function searchFilms(films, query, options) {
@@ -93,6 +109,6 @@ function searchFilms(films, query, options) {
   const usable = conditions.length || words.length;
   const exact = usable ? find(matches) : films.filter(film => film.title.includes(query.trim()));
   const close = !exact.length && words.length > 0;
-  return { films: close ? find(nearly) : exact, labels: conditions.map(condition => condition.label), close };
+  return { films: close ? find(nearMatcher()) : exact, labels: conditions.map(condition => condition.label), close };
 }
-module.exports = { searchFilms, clean };
+module.exports = { searchFilms, prepareSearch, clean };
