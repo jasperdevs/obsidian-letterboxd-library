@@ -36,6 +36,7 @@ function harness({mobile=false}={}) {
       getAbstractFileByPath: p => files.has(p) ? { path: p } : null,
       create: async (p, content) => { assert.ok(!files.has(p)); files.set(p, content); return { path: p }; },
       createFolder: async p => { files.set(p, null); },
+      getAllLoadedFiles: () => [...files.keys()].map(p => ({ path: p })),
       getMarkdownFiles: () => [...files].filter(([p,content]) => p.endsWith('.md') && content !== null).map(([p]) => ({ path: p })),
       read: async file => files.get(file.path),
       process: async (file, change) => { files.set(file.path, change(files.get(file.path))); },
@@ -112,7 +113,7 @@ function harness({mobile=false}={}) {
     setIcon: (el, icon) => { el.dataset.icon = icon; },
     requestUrl: async ({ url }) => { requests.push(url); const response = routes.get(url); if (!response) return { status: 403, text: 'blocked' }; return typeof response === 'function' ? response() : response; }
   };
-  const sandbox = { URL, TextDecoder, document, DOMParser: dom.window.DOMParser, navigator: { clipboard: { writeText: async value => copies.push(value) } }, module: { exports: {} }, require: name => {assert.equal(name,'obsidian','mobile runtime must not load Node modules');return api;} };
+  const sandbox = { URL, TextDecoder, setTimeout: (run, wait) => setTimeout(run, wait === 30000 ? app.requestTimeout ?? wait : wait), clearTimeout, document, DOMParser: dom.window.DOMParser, navigator: { clipboard: { writeText: async value => copies.push(value) } }, module: { exports: {} }, require: name => {assert.equal(name,'obsidian','mobile runtime must not load Node modules');return api;} };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8'), sandbox);
   const plugin = new sandbox.module.exports();
   app.workspace.ensureSideLeaf=async(type,side,options)=>{app.sideRequest={type,side,options};app.libraryView=plugin.viewFactory({});await app.libraryView.onOpen();return app.libraryView;};
@@ -199,7 +200,7 @@ test('list history restores removed titles after the plugin data file is lost', 
 
 test('fresh install opens a generic note and public settings without internal APIs', async () => {
   const h=harness(); await h.plugin.onload(); await h.plugin.openNote(); const root=h.render();
-  assert.equal(h.app.openedFile,'Letterboxd.md'); assert.equal(h.plugin.activeFilms().length,0); assert.match(root.textContent,/Set your Letterboxd username/);
+  assert.equal(h.app.openedFile,'Letterboxd.md'); assert.equal(h.plugin.activeFilms().length,0); assert.match(root.textContent,/Add your Letterboxd username/);
   h.plugin.openSettings(); assert.match(h.app.modal.contentEl.textContent,/Refresh before copying/); assert.equal(h.app.modal.contentEl.querySelector('input[type=checkbox]').checked,true);
   assert.doesNotMatch(h.app.modal.contentEl.textContent,/reader_one|reader_two/);
 });
@@ -560,6 +561,47 @@ test('film note names and folders are safe on every device',()=>{
   assert.equal(core.validFolder(' /Films\\Notes/ '),'Films/Notes');assert.equal(core.validFolder(''),'');
   for(const bad of ['../out','.obsidian','C:/films'])assert.throws(()=>core.validFolder(bad),/inside your vault/);
 });
+const LISTS='.obsidian/letterboxd-library-history.json';
+test('lists synced from another device during a refresh are kept, and the next refresh works',async()=>{
+  const h=await loaded(),synced=JSON.parse(JSON.stringify(h.plugin.saved));synced.films[0].reviews=[{id:'phone',text:'From my phone',source:'export'}];
+  const url='https://letterboxd.com/reader_one/films/by/date/',page=h.routes.get(url);
+  h.routes.set(url,async()=>{h.plugin.saved=synced;await h.plugin.onExternalSettingsChange();return page;});
+  assert.equal(await h.plugin.refresh(),false);assert.match(h.notices.at(-1),/changed on another device/);assert.match(JSON.stringify(h.plugin.saved),/From my phone/);
+  h.routes.set(url,page);assert.equal(await h.plugin.refresh(),true);assert.match(JSON.stringify(h.plugin.saved),/From my phone/);
+});
+test('a damaged list history is set aside instead of blocking refreshes',async()=>{
+  const h=await loaded();h.files.set(LISTS,'[{"films":');
+  assert.equal(await h.plugin.refresh(),true);assert.equal(await h.plugin.refresh(),true);
+  assert.equal(h.files.get(LISTS.replace('.json','-damaged.json')),'[{"films":');assert.equal(JSON.parse(h.files.get(LISTS))[0].films.length,3);
+});
+test('a request that never answers does not block refreshing for good',async()=>{
+  const h=await loaded();h.app.requestTimeout=5;h.routes.set('https://letterboxd.com/reader_one/films/by/date/',()=>new Promise(()=>{}));
+  assert.equal(await h.plugin.refresh(),false);assert.match(h.notices.at(-1),/did not respond/);assert.equal(h.plugin.syncing,false);
+});
+test('a film window keeps working after the library behind it is redrawn',async()=>{
+  const h=await loaded();await h.plugin.saveSettings({privateDiary:true,layout:'grid'});const root=h.render();
+  root.querySelector('.lb-card').click();const content=h.app.modal.contentEl;h.plugin.redraw();
+  content.querySelector('textarea').value='Once';buttonOf(content,'Save').click();await settle();
+  assert.equal(content.querySelector('.lb-review-text').textContent,'Once');assert.equal(content.querySelector('textarea'),null);
+  assert.match(root.querySelector('.lb-card').getAttribute('aria-label'),/in your private diary$/);
+  h.app.modal.onClose();assert.equal([...h.plugin.blocks][0].windows.size,0);
+});
+test('film notes use an existing folder whose capitals differ, and films sharing a title keep separate notes',async()=>{
+  const h=await loaded(),{vault}=h.app;h.files.set('Film Notes',null);const exists=vault.adapter.exists;
+  vault.adapter.exists=async p=>await exists(p) || [...h.files.keys()].some(key=>key.toLowerCase()===p.toLowerCase());
+  vault.createFolder=async()=>{throw new Error('Folder already exists.');};
+  const home=id=>({title:'Home',year:2020,path:`https://boxd.it/${id}`});
+  assert.equal(await h.plugin.openFilmNote(home('aaa')),true);assert.equal(h.app.openedFile,'Film Notes/Home (2020).md');changed(h,h.app.openedFile);
+  assert.equal(await h.plugin.openFilmNote(home('bbb')),true);assert.equal(h.app.openedFile,'Film Notes/Home (2020) 2.md');
+  assert.equal(h.plugin.filmNote({title:'Home',year:2020,path:'/film/home/'}).path,'Film Notes/Home (2020).md','a film page still finds the note made from its short link');
+});
+test('saving a new username loads its films, and an unknown one is explained',async()=>{
+  const h=harness();await h.plugin.onload();setupRoutes(h);h.plugin.openSettings();
+  const name=value=>{const el=h.app.modal.contentEl,input=el.querySelector('input');input.value=value;input.dispatchEvent(new h.dom.window.Event('change'));buttonOf(el,'Save').click();};
+  name('reader_one');for(let i=0;i<20;i++)await settle();assert.equal(h.plugin.activeFilms().length,3);
+  h.routes.set('https://letterboxd.com/nobody_here/films/by/date/',{status:404,text:''});name('nobody_here');for(let i=0;i<20;i++)await settle();
+  assert.match(h.plugin.error,/No Letterboxd profile found for @nobody_here/);
+});
 test('the grid is the default layout',async()=>{
   const h=harness();h.plugin.saved=null;await h.plugin.onload();assert.equal(h.plugin.settings.layout,'grid');
 });
@@ -569,7 +611,7 @@ test('grid view shows posters in both tabs, opens a film and is remembered',asyn
   assert.equal(h.plugin.saved.settings.layout,'grid');assert.equal(root.querySelectorAll('.lb-card').length,3);assert.equal(root.querySelectorAll('.lb-film').length,0);
   assert.match(root.querySelector('.lb-card img').getAttribute('src'),/-0-150-0-225-crop/);assert.equal(root.querySelector('[aria-label="Grid view"]').getAttribute('aria-pressed'),'true');
   root.querySelector('.lb-card').click();const modal=h.app.modal.contentEl;
-  assert.match(modal.textContent,/Alpha/);const diary=modal.querySelector('.lb-diary');assert.equal(diary.open,true);
+  assert.match(h.app.modal.titleEl.textContent,/^Alpha \(2020\)$/);assert.match(modal.textContent,/View on Letterboxd/);const diary=modal.querySelector('.lb-diary');assert.equal(diary.open,true);
   const input=diary.querySelector('textarea');input.value='From the grid';buttonOf(diary,'Save').click();await settle();
   assert.equal(diary.querySelector('.lb-review-text').textContent,'From the grid');
   assert.deepEqual([...root.querySelectorAll('.lb-card-icon[title="In your private diary"]')].map(icon=>icon.hidden),[false,true,true]);

@@ -448,7 +448,7 @@ var require_diary = __commonJS({
     }
     function findFilm2(diary, film, url) {
       const isPage = (value) => value.includes("/film/");
-      return diary.films.find((f) => url && f.url === url) || [(f) => f.year === yearText(film), (f) => !f.year || !yearText(film)].map((sameYear) => diary.films.find((f) => f.title === film.title && sameYear(f) && !(isPage(f.url) && isPage(url || "")))).find(Boolean);
+      return diary.films.find((f) => url && f.url === url) || [(f) => f.year === yearText(film), (f) => !f.year || !yearText(film)].map((sameYear) => diary.films.find((f) => f.title === film.title && sameYear(f) && (!f.url || !url || isPage(f.url) !== isPage(url)))).find(Boolean);
     }
     function changeDiary2(markdown, film, url, previous, next) {
       const diary = parseDiary2(markdown.trim() ? markdown : INTRO2);
@@ -499,7 +499,7 @@ var require_diary = __commonJS({
       };
       const drawEditor = (draft, canCancel) => {
         const form = body.createDiv({ cls: "lb-diary-editor" });
-        const input = form.createEl("textarea", { attr: { rows: "4", placeholder: "Only you can see this", "aria-label": `Private diary entry for ${film.title}` } });
+        const input = form.createEl("textarea", { attr: { rows: "4", placeholder: "Short dated entry, only for you", "aria-label": `Private diary entry for ${film.title}` } });
         input.value = draft.text;
         const row = form.createDiv({ cls: "lb-diary-actions" });
         const date = row.createEl("input", { type: "date", attr: { "aria-label": "Entry date" } });
@@ -630,7 +630,7 @@ ${reviews.length ? "" : "\n"}`;
       }
       find(film, url) {
         const { urls, names } = this.read();
-        return urls.get(url) || names.get(nameKey(film.title, film.year))?.find((note) => !(isPage(note.url) && isPage(url || "")))?.file || null;
+        return urls.get(url) || names.get(nameKey(film.title, film.year))?.find((note) => !url || isPage(note.url) !== isPage(url))?.file || null;
       }
       // Returns whether a changed, renamed or deleted file could be a film note.
       changed(path, frontmatter) {
@@ -642,13 +642,14 @@ ${reviews.length ? "" : "\n"}`;
     function renderNoteButton2(parent, block, film, { full = false, onOpen } = {}) {
       const p = block.plugin;
       const wrap = full ? parent.createDiv({ cls: "lb-note" }) : parent;
-      const button = wrap.createEl("button", { cls: full ? "lb-note-button" : "clickable-icon lb-note-icon" });
+      const button = wrap.createEl("button", { cls: full ? "lb-note-button mod-cta" : "clickable-icon lb-note-icon" });
       const icon = full ? button.createSpan({ cls: "lb-note-button-icon", attr: { "aria-hidden": "true" } }) : button;
       const label = full && button.createSpan(), hint = full && wrap.createSpan({ cls: "lb-note-hint" });
       const draw = () => {
         const exists = Boolean(p.filmNote(film)), text2 = exists ? "Open note" : "Create note";
         setIcon2(icon, exists ? "file-text" : "file-plus");
         button.classList.toggle("lb-note-exists", exists);
+        if (full) button.classList.toggle("mod-cta", !exists);
         button.setAttribute("aria-label", `${text2} for ${film.title}`);
         if (!full) {
           button.setAttribute("title", text2);
@@ -1061,6 +1062,7 @@ var LIBRARY_VIEW = "letterboxd-library-view";
 var OPTIONAL_TABS = [["watchlist", "Watchlist", "showWatchlist"], ["stats", "Stats", "showStats"], ["besties", "Besties", "showBesties"]];
 var DEFAULT_SETTINGS = { showWatchlist: true, showStats: true, showBesties: true, username: "", notePath: "Letterboxd.md", showPosters: true, refreshBeforeCopy: true, pageSize: 50, layout: "grid", privateDiary: false, diaryPath: "Letterboxd private diary.md", filmNotesFolder: "Film notes" };
 var REQUEST_CONCURRENCY = 6;
+var REQUEST_TIMEOUT = 3e4;
 var METADATA_MAX_AGE = 30 * 864e5;
 var STALE_PER_REFRESH = 30;
 var BACKFILL_PER_REFRESH = 500;
@@ -1101,6 +1103,17 @@ async function pool(items, limit, task) {
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
   return results;
+}
+async function request(options) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Letterboxd did not respond. Try again later.")), REQUEST_TIMEOUT);
+  });
+  try {
+    return await Promise.race([requestUrl(options), late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 var TITLE_ORDER = new Intl.Collator("en", { sensitivity: "base", numeric: true });
 var LOCALE_ORDER = new Intl.Collator();
@@ -1617,6 +1630,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
     this.decade = "all";
     this.diarySections = [];
     this.noteMarks = [];
+    this.windows = /* @__PURE__ */ new Set();
   }
   onload() {
     const root = this.containerEl;
@@ -1670,11 +1684,11 @@ var LibraryBlock = class extends MarkdownRenderChild {
   }
   // Redraws the private diary sections on screen without touching the rest of the list.
   updateDiary() {
-    for (const draw of this.diarySections) draw();
+    for (const view of [this, ...this.windows]) for (const draw of view.diarySections) draw();
   }
   // Switches note buttons on screen between creating and opening.
   updateNotes() {
-    for (const mark of this.noteMarks) mark.draw();
+    for (const view of [this, ...this.windows]) for (const mark of view.noteMarks) mark.draw();
   }
   // Rebuilds everything, then puts the cursor back in the field being typed in.
   render() {
@@ -1728,7 +1742,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
     if (p.error || p.progress) root.createDiv({ text: p.error || p.progress, cls: `lb-status${p.error ? " lb-error" : ""}`, attr: { role: "status", "aria-live": "polite" } });
     if (!p.settings.username && !films.length) {
       const empty = root.createDiv({ cls: "lb-empty" });
-      empty.createEl("p", { text: p.settings.username ? "Import an export or refresh to load watched films." : "Set your Letterboxd username or import an export." });
+      empty.createEl("p", { text: "Add your Letterboxd username or import your export to see your films here." });
       const settingsButton = empty.createEl("button", { text: "Open settings" });
       settingsButton.addEventListener("click", () => p.openSettings());
       return;
@@ -1741,7 +1755,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
     const nav = root.createDiv({ cls: "lb-nav", attr: { "aria-label": "Library views" } });
     nav.hidden = tabs.length === 1;
     for (const [tab, label] of tabs) {
-      const button = nav.createEl("button", { text: label, attr: { "aria-pressed": String(this.tab === tab) } });
+      const button = nav.createEl("button", { text: label, attr: { "aria-label": label, "aria-pressed": String(this.tab === tab) } });
       button.addEventListener("click", () => {
         this.tab = tab;
         this.page = 0;
@@ -1754,7 +1768,11 @@ var LibraryBlock = class extends MarkdownRenderChild {
     else if (this.tab === "besties") renderBesties(root, this);
     else if (this.tab === "watchlist") this.renderWatchlist(root, p.activeWatchlist());
     else if (films.length) this.renderLibrary(root, films);
-    else root.createDiv({ cls: "lb-empty", text: "Import an export or refresh to load watched films." });
+    else {
+      const empty = root.createDiv({ cls: "lb-empty" });
+      empty.createEl("p", { text: p.syncing ? "Loading your films\u2026" : "No films yet. Refresh to load them from Letterboxd, or import your export." });
+      if (!p.syncing) for (const [text2, action] of [["Refresh", () => p.refresh()], ["Import export", () => p.chooseImport()]]) empty.createEl("button", { text: text2 }).addEventListener("click", action);
+    }
     if (p.data.lastSync) root.createDiv({ text: `Updated ${new Date(p.data.lastSync).toLocaleDateString()}`, cls: "lb-updated" });
   }
   // Shows what a search was understood as, and says so when nothing matched exactly.
@@ -1770,6 +1788,11 @@ var LibraryBlock = class extends MarkdownRenderChild {
     this.drawn = 0;
     this.tab = "library";
     this.render();
+    this.focusLibrary();
+  }
+  // The chart that was clicked is gone, so keyboard users continue from the tab they were sent to.
+  focusLibrary() {
+    this.containerEl.querySelector(".lb-nav button")?.focus({ preventScroll: true });
   }
   renderStats(root, summary, extra) {
     const panel = root.createDiv({ cls: "lb-stats-grid" });
@@ -1797,6 +1820,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
           this.drawn = 0;
           this.tab = "library";
           this.render();
+          this.focusLibrary();
         });
       }
     };
@@ -1937,7 +1961,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
     decade.createEl("option", { value: "all", text: "All decades" });
     for (const year of [...new Set(select(films).filter((f) => f.year != null).map((f) => Math.floor(f.year / 10) * 10))].sort((a, b) => a - b)) decade.createEl("option", { value: String(year), text: `${year}s` });
     decade.value = this.decade;
-    const clear = filters.createEl("button", { text: "Reset", cls: "lb-reset" });
+    const clear = filters.createEl("button", { text: "Reset", cls: "lb-reset", attr: { "aria-label": "Reset filters" } });
     clear.addEventListener("click", () => {
       this.filter = "all";
       this.ratingFilter = "all";
@@ -2046,7 +2070,8 @@ var LibraryBlock = class extends MarkdownRenderChild {
     return heading;
   }
   // One poster in the grid. Your films open their rating, review and diary; watchlist films link to Letterboxd.
-  filmCard(grid, film, own) {
+  filmCard(list, film, own) {
+    const grid = own ? list : list.createDiv({ cls: "lb-card-wrap" });
     const p = this.plugin, url = filmUrl(film), rating = own ? film.rating : film.average;
     const label = `${LINE(film)}${rating == null ? "" : own ? `, your rating: ${rating} out of 5` : `, Letterboxd average: ${rating.toFixed(2)} out of 5`}`;
     const card = own ? grid.createEl("button", { cls: "lb-card", attr: { "aria-label": label } }) : url ? grid.createEl("a", { cls: "lb-card", href: url, attr: { target: "_blank", rel: "noopener noreferrer", "aria-label": label } }) : grid.createDiv({ cls: "lb-card" });
@@ -2076,10 +2101,14 @@ var LibraryBlock = class extends MarkdownRenderChild {
     setIcon(written, "file-text");
     const mark = () => {
       written.hidden = !p.filmNote(film);
+      const facts = [!written.hidden && "has a note", own && film.reviews?.length && "reviewed", own && p.settings.privateDiary && p.diaryEntries(film).length && "in your private diary"].filter(Boolean);
+      card.setAttribute("aria-label", [label, ...facts].join(", "));
     };
+    if (own) this.diarySections.push(mark);
     this.noteMarks.push({ el: written, draw: mark });
     mark();
     if (rating != null) meta.createSpan({ text: own ? `${rating} \u2605` : rating.toFixed(2), cls: "lb-card-rating" });
+    if (!own) renderNoteButton(grid, this, film);
   }
   filmMenu(event, film) {
     event.preventDefault();
@@ -2090,31 +2119,42 @@ var LibraryBlock = class extends MarkdownRenderChild {
   }
   openFilm(film) {
     const modal = new Modal(this.plugin.app);
+    modal.titleEl.setText(LINE(film));
     const content = modal.contentEl.createDiv({ cls: "letterboxd-library" });
-    this.columnHeading(content);
-    this.filmRow(content.createDiv({ cls: "lb-list" }), film, true, true, () => modal.close());
+    const view = Object.assign(Object.create(this), { diarySections: [], noteMarks: [] });
+    this.windows.add(view);
+    modal.onClose = () => this.windows.delete(view);
+    view.columnHeading(content);
+    view.filmRow(content.createDiv({ cls: "lb-list" }), film, true, true, () => modal.close());
     modal.open();
   }
   // One film row. `own` adds your rating, reviews and private diary; watchlist rows have none of them.
   // `open` is the film on its own in a window, which `close` shuts when its note opens.
   filmRow(list, film, own, open = false, close) {
-    const row = list.createDiv({ cls: "lb-film" });
+    const row = list.createDiv({ cls: open ? "lb-film lb-film-open" : "lb-film" });
+    if (!open) row.addEventListener("contextmenu", (event) => {
+      if (!event.target.closest("textarea,input,.lb-review-text")) this.filmMenu(event, film);
+    });
     const info = row.createDiv({ cls: "lb-film-info" });
     if (this.plugin.settings.showPosters) {
       const poster = info.createDiv({ cls: "lb-poster" });
-      const src = smallPoster(film.poster);
+      const src = open ? smallPoster(film.poster, 230, 345) : smallPoster(film.poster);
       if (src) {
-        const image = poster.createEl("img", { attr: { src, alt: "", width: "32", height: "48", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" } });
+        const image = poster.createEl("img", { attr: { src, alt: "", width: open ? "92" : "32", height: open ? "138" : "48", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" } });
         image.addEventListener("error", () => image.remove(), { once: true });
       }
     }
     const caption = info.createDiv({ cls: "lb-film-caption" });
     const url = filmUrl(film);
-    if (url) caption.createEl("a", { text: film.title, href: url, cls: "lb-film-title", attr: { target: "_blank", rel: "noopener noreferrer" } });
-    else caption.createSpan({ text: film.title });
+    if (own && !open) caption.createEl("button", { text: film.title, cls: "lb-film-title" }).addEventListener("click", () => this.openFilm(film));
+    else if (url) caption.createEl("a", { text: open ? "View on Letterboxd" : film.title, href: url, cls: "lb-film-title", attr: { target: "_blank", rel: "noopener noreferrer" } });
+    else if (!open) caption.createSpan({ text: film.title });
     const dates = own && film.watched?.length && (open || this.sort === "watched") ? `Watched ${film.watched.map(dayLabel).join(", ")}` : null;
     const details = [film.year, Number.isInteger(film.runtime) ? `${film.runtime} min` : null, dates].filter((value) => value != null);
     if (details.length) caption.createDiv({ text: details.join(" \xB7 "), cls: "lb-film-meta" });
+    if (open) {
+      for (const [label, names] of [["Directed by", film.directors], ["", film.genres]]) if (names?.length) caption.createDiv({ text: `${label} ${names.join(", ")}`.trim(), cls: "lb-film-meta" });
+    }
     if (!open) renderNoteButton(info, this, film);
     if (own) row.createSpan({ text: film.rating == null ? "\u2014" : `${film.rating} \u2605`, cls: "lb-rating", attr: { "aria-label": film.rating == null ? "Not rated by you" : `Your rating: ${film.rating} out of 5` } });
     row.createSpan({ text: film.average == null ? "\u2014" : film.average.toFixed(2), cls: "lb-rating lb-community", attr: { "aria-label": film.average == null ? "Letterboxd average unavailable" : `Letterboxd average: ${film.average.toFixed(2)} out of 5` } });
@@ -2298,7 +2338,7 @@ var LibrarySettings = class extends PluginSettingTab {
 function renderSettings(el, p, close) {
   el.empty();
   let draft = p.settings.username;
-  const account = new Setting(el).setName("Letterboxd username").setDesc("Public profile used for refresh.");
+  const account = new Setting(el).setName("Letterboxd username").setDesc("Your public Letterboxd profile. No password needed.");
   account.addText((input) => input.setPlaceholder("Username").setValue(draft).onChange((value) => {
     draft = value;
   }));
@@ -2308,13 +2348,19 @@ function renderSettings(el, p, close) {
       return;
     }
     try {
-      const username = validUsername(draft);
+      const username = validUsername(draft), changed = username !== p.settings.username;
       await p.saveSettings({ username });
-      new Notice("Username saved");
+      if (!username || !changed) {
+        new Notice("Username saved");
+        return;
+      }
+      new Notice("Username saved. Loading your films\u2026");
+      await p.refresh();
     } catch (error) {
       new Notice(error.message);
     }
   }));
+  new Setting(el).setName("Import export").setDesc("Letterboxd export ZIP for everything, or watched.csv, watchlist.csv or diary.csv on its own.").addButton((button) => button.setButtonText("Choose file").setDisabled(p.syncing).onClick(() => p.chooseImport()));
   const noteSetting = (name, desc, key, save) => new Setting(el).setName(name).setDesc(desc).addText((input) => {
     input.setPlaceholder("Folder/Note.md").setValue(p.settings[key]);
     const commit = async () => {
@@ -2331,7 +2377,7 @@ function renderSettings(el, p, close) {
       commit();
     });
   });
-  noteSetting("Note location", "The note that shows your library. Pick one or type a new path.", "notePath", (notePath) => p.saveSettings({ notePath }));
+  noteSetting("Library note", "The note that shows your library. Pick one or type a new path.", "notePath", (notePath) => p.saveSettings({ notePath }));
   new Setting(el).setName("Refresh before copying").setDesc("Try refreshing first. Use the saved list if Letterboxd is unavailable.").addToggle((toggle) => toggle.setValue(p.settings.refreshBeforeCopy).onChange((value) => p.saveSettings({ refreshBeforeCopy: value })));
   new Setting(el).setName("Films per page").setDesc("Default page size for the library. Copy, export and stats always use the complete list.").addDropdown((dropdown) => {
     for (const size of PAGE_SIZES) dropdown.addOption(String(size), size ? String(size) : "All");
@@ -2339,7 +2385,7 @@ function renderSettings(el, p, close) {
   });
   for (const [, label, setting] of OPTIONAL_TABS) new Setting(el).setName(`${label} tab`).addToggle((toggle) => toggle.setValue(p.settings[setting]).onChange((value) => p.saveSettings({ [setting]: value })));
   new Setting(el).setName("Show posters").addToggle((toggle) => toggle.setValue(p.settings.showPosters).onChange((value) => p.saveSettings({ showPosters: value })));
-  new Setting(el).setName("Film notes folder").setDesc("Create note on any film makes a full note here, with its poster and details. Notes can be moved or renamed later.").addText((input) => {
+  new Setting(el).setName("Film notes folder").setDesc("Where Create note saves a film\u2019s own note. You can move or rename notes later.").addText((input) => {
     input.setPlaceholder("Film notes").setValue(p.settings.filmNotesFolder);
     const commit = async () => {
       try {
@@ -2351,7 +2397,7 @@ function renderSettings(el, p, close) {
     };
     input.inputEl.addEventListener("change", commit);
   });
-  new Setting(el).setName("Private diary").setDesc("Short dated entries under each film, all saved together in one note. They stay in your vault and are never sent to Letterboxd.").addToggle((toggle) => toggle.setValue(p.settings.privateDiary).onChange(async (value) => {
+  new Setting(el).setName("Private diary").setDesc("Optional. Short dated entries, all kept in one note and never sent to Letterboxd. For a full note per film, use Create note.").addToggle((toggle) => toggle.setValue(p.settings.privateDiary).onChange(async (value) => {
     await p.saveSettings({ privateDiary: value });
     renderSettings(el, p, close);
   }));
@@ -2359,13 +2405,12 @@ function renderSettings(el, p, close) {
     close();
     p.openDiary();
   }));
-  new Setting(el).setName("Import export").setDesc("Letterboxd export ZIP for everything, or watched.csv, watchlist.csv or diary.csv on its own.").addButton((button) => button.setButtonText("Choose file").setDisabled(p.syncing).onClick(() => p.chooseImport()));
   new Setting(el).setName("Export library").setDesc("Save the complete saved list as a CSV file in your vault.").addButton((button) => button.setButtonText("Export CSV").setDisabled(!p.activeFilms().length).onClick(() => p.showExportOptions()));
   new Setting(el).setName("List history").setDesc("Restore a saved copy of your watched films and watchlist.").addButton((button) => button.setButtonText("View history").onClick(() => p.openListHistory()));
   new Setting(el).setName("Library").addButton((button) => button.setButtonText(Platform.isMobile ? "Open library" : "Open side panel").onClick(() => {
     close();
     p.openView();
-  })).addButton((button) => button.setButtonText("Open note").onClick(() => {
+  })).addButton((button) => button.setButtonText("Open library note").onClick(() => {
     close();
     p.openNote();
   }));
@@ -2416,6 +2461,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
     }));
     this.registerEvent(vault.on("rename", (file, oldPath) => {
       if (oldPath === this.settings.diaryPath) this.saveSettings({ diaryPath: file.path });
+      if (oldPath === this.settings.notePath) this.saveSettings({ notePath: file.path });
     }));
     const notesChanged = (path, frontmatter) => {
       if (this.filmNotes.changed(path, frontmatter)) for (const block of this.blocks) block.updateNotes();
@@ -2446,7 +2492,9 @@ module.exports = class LetterboxdLibrary extends Plugin {
     return this.enqueueSave(async () => {
       const saved = await this.loadData().catch(() => null);
       if (!saved || this.unloaded) return;
+      const lists = () => JSON.stringify([this.settings.username, this.data.username, this.data.films, this.data.watchlist]), before = this.syncing && lists();
       this.useSaved(saved);
+      if (before && before !== lists()) this.outdated = true;
       await this.loadDiary();
       this.redraw();
     });
@@ -2553,7 +2601,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
     }
   }
   async createFilmNote(film) {
-    const { vault } = this.app, url = filmUrl(film), folder = validFolder(this.settings.filmNotesFolder);
+    const { vault } = this.app, url = filmUrl(film), folder = await this.createFolders(`${validFolder(this.settings.filmNotesFolder)}/`.replace(/^\/$/, ""));
     const base = `${folder ? `${folder}/` : ""}${noteName(film)}`;
     let path = `${base}.md`, suffix = 2;
     while (vault.getAbstractFileByPath(path) || await vault.adapter.exists(path)) {
@@ -2593,8 +2641,15 @@ module.exports = class LetterboxdLibrary extends Plugin {
     const { films, username, lastSync, watchlist } = data;
     const snapshot = { films, username, lastSync, watchlist, account: data.settings?.username ?? username, savedAt: (/* @__PURE__ */ new Date()).toISOString() };
     if (await adapter.exists(path)) {
-      await adapter.process(path, (raw) => {
-        const history = parseListHistory(raw);
+      const raw = await adapter.read(path);
+      try {
+        parseListHistory(raw);
+      } catch {
+        await adapter.write(path.replace(/\.json$/, "-damaged.json"), raw);
+        await adapter.write(path, "[]");
+      }
+      await adapter.process(path, (raw2) => {
+        const history = parseListHistory(raw2);
         if (history.length && listMembership(history[0]) === listMembership(snapshot)) history.shift();
         return JSON.stringify([snapshot, ...history].slice(0, HISTORY_LIMIT));
       });
@@ -2667,9 +2722,13 @@ module.exports = class LetterboxdLibrary extends Plugin {
       if (changed.some((key) => ["username", "showPosters", "pageSize", "layout", "privateDiary", ...OPTIONAL_TABS.map(([, , setting]) => setting)].includes(key))) this.redraw();
     });
   }
+  checkOutdated() {
+    if (this.outdated) throw new Error("Your library changed on another device. Those changes were kept. Try again.");
+  }
   commitLibrary(next) {
     return this.enqueueSave(async () => {
       if (this.unloaded) return false;
+      this.checkOutdated();
       const settings = { ...this.settings, username: next.username };
       const data = { watchlist: this.data.watchlist, ...next, settings };
       return this.saveLists(data);
@@ -2757,17 +2816,24 @@ module.exports = class LetterboxdLibrary extends Plugin {
     await this.app.workspace.getLeaf(false).openFile(file, { state: { mode: "preview" } });
   }
   async createNote(path, content) {
-    await this.createFolders(path);
-    return this.app.vault.create(path, content);
+    const folder = await this.createFolders(path);
+    return this.app.vault.create(`${folder ? `${folder}/` : ""}${path.split("/").at(-1)}`, content);
   }
+  // Makes the folders of a path and returns the folder as the vault spells it. "Film notes" and "Film Notes" are one folder on most computers.
   async createFolders(path) {
-    const parts = path.split("/");
+    const { vault } = this.app, parts = path.split("/");
     parts.pop();
     let folder = "";
     for (const part of parts) {
       folder = folder ? `${folder}/${part}` : part;
-      if (!this.app.vault.getAbstractFileByPath(folder)) await this.app.vault.createFolder(folder);
+      if (vault.getAbstractFileByPath(folder)) continue;
+      if (!await vault.adapter.exists(folder)) {
+        await vault.createFolder(folder);
+        continue;
+      }
+      folder = vault.getAllLoadedFiles().find((file) => file.path.toLowerCase() === folder.toLowerCase())?.path || folder;
     }
+    return folder;
   }
   saveBesties(besties) {
     return this.enqueueSave(async () => {
@@ -2779,7 +2845,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
   // Reads your public profile, film fans and Letterboxd's member search, only for the Besties tab.
   async fetchPublic(path) {
     if (!/^\/[a-z0-9_]{1,40}\/$/.test(path) && !/^\/film\/[a-z0-9][a-z0-9:_-]*\/fans\/$/.test(path) && !/^\/s\/search\/members\/fan:[a-z0-9:_-]+(?:\+fan:[a-z0-9:_-]+){1,3}\/$/.test(path)) throw new Error("Unexpected Letterboxd URL.");
-    const response = await requestUrl({ url: `https://letterboxd.com${path}`, throw: false });
+    const response = await request({ url: `https://letterboxd.com${path}`, throw: false });
     if (response.status !== 200) throw new Error(`Letterboxd returned HTTP ${response.status}. Try again later.`);
     return response.text;
   }
@@ -2787,8 +2853,9 @@ module.exports = class LetterboxdLibrary extends Plugin {
     const username = validUsername(this.settings.username);
     const listPath = new RegExp(`^/${username}/(?:films/(?:by/date/)?|watchlist/)(?:page/\\d+/)?$`);
     if (!FILM_PATH.test(path) && (!username || !listPath.test(path) && path !== `/${username}/rss/`)) throw new Error("Unexpected Letterboxd URL.");
-    const response = await requestUrl({ url: `https://letterboxd.com${path}`, throw: false });
+    const response = await request({ url: `https://letterboxd.com${path}`, throw: false });
     if (response.status === 403) throw Object.assign(new Error(`Letterboxd blocked this refresh (HTTP 403). ${Platform.isMobile ? "This happens on some phones. Import your Letterboxd export ZIP here, or refresh on a computer and sync your vault." : "Import your Letterboxd export or try again later."}`), { blocked: true });
+    if (response.status === 404 && path.includes("/films/")) throw new Error(`No Letterboxd profile found for @${username}. Check the username in settings.`);
     if (response.status !== 200) throw new Error(`Letterboxd returned HTTP ${response.status}. Import an export or try again later.`);
     return response.text;
   }
@@ -2847,7 +2914,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
   async metadata(film) {
     const url = filmUrl(film);
     if (!url) throw new Error("Invalid film URL.");
-    const response = await requestUrl({ url, throw: false });
+    const response = await request({ url, throw: false });
     if (response.status !== 200) throw new Error(`Letterboxd returned HTTP ${response.status}.`);
     return parseMetadata(response.text);
   }
@@ -2881,6 +2948,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
   async importFile(file) {
     if (this.syncing) return;
     this.syncing = true;
+    this.outdated = false;
     this.error = "";
     this.progress = "Importing\u2026";
     this.updateStatus();
@@ -3005,6 +3073,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
   commitWatchlist(watchlist) {
     return this.enqueueSave(async () => {
       if (this.unloaded) return false;
+      this.checkOutdated();
       const saved = await this.saveLists({ ...this.data, watchlist, settings: this.settings });
       if (saved) this.watchlistError = "";
       return saved;
@@ -3057,6 +3126,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
       return false;
     }
     this.syncing = true;
+    this.outdated = false;
     this.error = "";
     this.progress = "Refreshing\u2026";
     this.updateStatus();

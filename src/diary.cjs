@@ -56,7 +56,7 @@ function diaryMarkdown({ intro, films }) {
 function findFilm(diary, film, url) {
   const isPage = value => value.includes('/film/');
   return diary.films.find(f => url && f.url === url)
-    || [f => f.year === yearText(film), f => !f.year || !yearText(film)].map(sameYear => diary.films.find(f => f.title === film.title && sameYear(f) && !(isPage(f.url) && isPage(url || '')))).find(Boolean);
+    || [f => f.year === yearText(film), f => !f.year || !yearText(film)].map(sameYear => diary.films.find(f => f.title === film.title && sameYear(f) && (!f.url || !url || isPage(f.url) !== isPage(url)))).find(Boolean);
 }
 // Returns the note with one entry added (no previous), replaced, or removed (no next).
 function changeDiary(markdown, film, url, previous, next) {
@@ -98,7 +98,7 @@ function renderDiary(parent, block, film, { open = false, note = '' } = {}) {
   };
   const drawEditor = (draft, canCancel) => {
     const form = body.createDiv({ cls: 'lb-diary-editor' });
-    const input = form.createEl('textarea', { attr: { rows: '4', placeholder: 'Only you can see this', 'aria-label': `Private diary entry for ${film.title}` } });
+    const input = form.createEl('textarea', { attr: { rows: '4', placeholder: 'Short dated entry, only for you', 'aria-label': `Private diary entry for ${film.title}` } });
     input.value = draft.text;
     const row = form.createDiv({ cls: 'lb-diary-actions' });
     const date = row.createEl('input', { type: 'date', attr: { 'aria-label': 'Entry date' } });

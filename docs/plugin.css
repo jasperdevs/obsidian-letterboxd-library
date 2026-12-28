@@ -117,9 +117,15 @@
 .letterboxd-library .lb-note-hint { color:var(--text-muted); font-size:var(--font-ui-smaller); }
 .letterboxd-library .lb-note-icon { flex:none; margin-left:auto; color:var(--text-faint); }
 .letterboxd-library .lb-note-icon.lb-note-exists { color:var(--text-accent); }
-@media (hover:hover) {
-  .letterboxd-library .lb-film:not(:hover):not(:focus-within) .lb-note-icon:not(.lb-note-exists) { opacity:0; }
-}
+.letterboxd-library .lb-note-icon:hover, .letterboxd-library .lb-note-icon:focus-visible { color:var(--text-normal); }
+.letterboxd-library .lb-card-wrap { position:relative; min-width:0; }
+.letterboxd-library .lb-card-wrap > button.lb-note-icon.clickable-icon { position:absolute; top:6px; right:6px; padding:6px; background:var(--background-primary); color:var(--text-muted); }
+.letterboxd-library button.lb-film-title { display:block; max-width:100%; height:auto; min-height:0; padding:0; border:0; background:transparent; box-shadow:none; color:var(--text-normal); font-size:inherit; line-height:1.4; text-align:left; white-space:normal; cursor:pointer; }
+.letterboxd-library button.lb-film-title:hover { color:var(--text-accent); text-decoration:underline; }
+.letterboxd-library .lb-film-open .lb-poster { flex-basis:92px; width:92px; height:138px; }
+.letterboxd-library .lb-film-open .lb-poster img { width:92px; height:138px; }
+.letterboxd-library .lb-film-open .lb-note, .letterboxd-library .lb-film-open .lb-film-sections { margin-left:0; }
+.letterboxd-library .lb-empty button + button { margin-left:8px; }
 .letterboxd-library .lb-columns[hidden], .letterboxd-library .lb-card-icon[hidden] { display:none; }
 .letterboxd-library .lb-layout { display:flex; gap:2px; }
 .letterboxd-library .lb-watchlist .lb-layout { margin-left:auto; }

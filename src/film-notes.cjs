@@ -50,7 +50,7 @@ class FilmNotes {
   }
   find(film, url) {
     const { urls, names } = this.read();
-    return urls.get(url) || names.get(nameKey(film.title, film.year))?.find(note => !(isPage(note.url) && isPage(url || '')))?.file || null;
+    return urls.get(url) || names.get(nameKey(film.title, film.year))?.find(note => !url || isPage(note.url) !== isPage(url))?.file || null;
   }
   // Returns whether a changed, renamed or deleted file could be a film note.
   changed(path, frontmatter) {
@@ -64,13 +64,14 @@ class FilmNotes {
 function renderNoteButton(parent, block, film, { full = false, onOpen } = {}) {
   const p = block.plugin;
   const wrap = full ? parent.createDiv({ cls: 'lb-note' }) : parent;
-  const button = wrap.createEl('button', { cls: full ? 'lb-note-button' : 'clickable-icon lb-note-icon' });
+  const button = wrap.createEl('button', { cls: full ? 'lb-note-button mod-cta' : 'clickable-icon lb-note-icon' });
   const icon = full ? button.createSpan({ cls: 'lb-note-button-icon', attr: { 'aria-hidden': 'true' } }) : button;
   const label = full && button.createSpan(), hint = full && wrap.createSpan({ cls: 'lb-note-hint' });
   const draw = () => {
     const exists = Boolean(p.filmNote(film)), text = exists ? 'Open note' : 'Create note';
     setIcon(icon, exists ? 'file-text' : 'file-plus');
     button.classList.toggle('lb-note-exists', exists);
+    if(full)button.classList.toggle('mod-cta', !exists);
     button.setAttribute('aria-label', `${text} for ${film.title}`);
     if(!full) { button.setAttribute('title', text); return; }
     label.textContent = text;
