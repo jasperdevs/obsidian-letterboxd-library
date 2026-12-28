@@ -20,7 +20,8 @@ const SHAPES = WIDTHS.map((usual, step) => {
       const bend = Math.abs(Math.log(width/height)), area = width*height;
       if(area > least && area < most && bend <= MOST)heights.push({ height, bend, cost: bend*14+(bend > SLIGHT ? (bend-SLIGHT)*60+6 : 0)+Math.abs(Math.log(area/usual/usual))*4 });
     }
-    if(heights.length)shapes.push({ width, heights });
+    // The cheapest first, so the search can stop at the first one that cannot win any more.
+    if(heights.length)shapes.push({ width, heights: heights.sort((a, b) => a.cost-b.cost) });
   }
   return { shapes, narrowest: shapes[0].width };
 });
@@ -40,16 +41,23 @@ function attempt(skyline, queue, count, chance) {
     const near = Math.min(AHEAD, left.length);
     // A film passed over too often goes next, so films stay close to their order.
     const choices = left[0].passed > AHEAD*2 ? 1 : near;
-    let pick = null, lowest = Infinity;
+    let pick = null, lowest = Infinity, tried = 0;
     for(let i=0;i<choices;i++) {
+      // Films of the same size fit the same spots, so only the first of each is tried.
+      const { step } = left[i];
+      if(tried & 1 << step)continue;
+      tried |= 1 << step;
       // Space beside the poster has to fit another film.
       let other = left.length === 1 ? 0 : Infinity;
       for(let j=0;j<near;j++)if(j !== i)other = Math.min(other, SHAPES[left[j].step].narrowest);
-      for(const { width, heights } of SHAPES[left[i].step].shapes) {
+      for(const { width, heights } of SHAPES[step].shapes) {
         if(width > room)break;
         const rest = room-width;
         if(rest && rest < other)continue;
+        // The most the bonuses below can take off.
+        const bonus = rest ? 3 : 13;
         for(const { height, bend, cost } of heights) {
+          if(cost+i*.35-bonus >= lowest)break;
           const evenBefore = height === before, evenAfter = height === after;
           let total = cost+i*.35+chance()*4;
           if(!rest)total -= 6;
