@@ -90,7 +90,7 @@ function renderBesties(root, block) {
     wrap.createEl('button', { text: 'Check again' }).addEventListener('click', () => besties.find());
     return;
   }
-  const posters = wrap.createDiv({ cls: 'lb-favorites' }), known = new Map([...p.activeWatchlist(), ...p.activeFilms()].map(film => [film.path, film.poster]));
+  const posters = wrap.createDiv({ cls: 'lb-favorites' }), known = new Map([...p.activeWatchlist(), ...p.activeFilms()].map(film => [film.path, p.posterOf(film)]));
   for(const { path, title } of favorites) {
     const poster = posters.createDiv({ cls: 'lb-card-poster', attr: { title } }); poster.createSpan({ text: title });
     const src = p.settings.showPosters && besties.tools.image(known.get(path), 150, 225);

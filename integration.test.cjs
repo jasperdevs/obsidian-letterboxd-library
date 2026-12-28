@@ -58,6 +58,7 @@ function harness({mobile=false}={}) {
     addCommand(command) { this.commands.push(command); }
     addRibbonIcon() {}
     registerEvent(ref) { (this.events ||= []).push(ref); }
+    registerDomEvent(el,name,handler,options) { el.addEventListener(name,handler,options); }
     registerEditorExtension(handler) { this.scrollHandler = handler; }
   }
   class Child { constructor(el) { this.containerEl = el; } registerDomEvent(el,name,handler) {el.addEventListener(name,handler);} }
@@ -114,7 +115,7 @@ function harness({mobile=false}={}) {
     setIcon: (el, icon) => { el.dataset.icon = icon; },
     requestUrl: async ({ url }) => { requests.push(url); const response = routes.get(url); if (!response) return { status: 403, text: 'blocked' }; return typeof response === 'function' ? response() : response; }
   };
-  const sandbox = { URL, TextDecoder, AbortController: dom.window.AbortController, window: { setTimeout }, setTimeout: (run, wait) => setTimeout(run, wait === 30000 ? app.requestTimeout ?? wait : wait), clearTimeout, document, DOMParser: dom.window.DOMParser, navigator: { clipboard: { writeText: async value => copies.push(value) } }, module: { exports: {} }, require: name => {if(name==='@codemirror/view')return {EditorView:{scrollHandler:{of:handler=>handler}}};assert.equal(name,'obsidian','mobile runtime must not load Node modules');return api;} };
+  const sandbox = { URL, TextDecoder, AbortController: dom.window.AbortController, window: { setTimeout, document }, setTimeout: (run, wait) => setTimeout(run, wait === 30000 ? app.requestTimeout ?? wait : wait), clearTimeout, document, DOMParser: dom.window.DOMParser, navigator: { clipboard: { writeText: async value => copies.push(value) } }, module: { exports: {} }, require: name => {if(name==='@codemirror/view')return {EditorView:{scrollHandler:{of:handler=>handler},updateListener:{of:handler=>handler}}};assert.equal(name,'obsidian','mobile runtime must not load Node modules');return api;} };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8'), sandbox);
   const plugin = new sandbox.module.exports();
   app.workspace.ensureSideLeaf=async(type,side,options)=>{app.sideRequest={type,side,options};app.libraryView=plugin.viewFactory({});await app.libraryView.onOpen();return app.libraryView;};
@@ -212,7 +213,7 @@ test('multi-page refresh reads all watched films, promotes recent logs, and keep
   assert.equal(root.querySelectorAll('.lb-stat-value').length,0);assert.equal(root.querySelectorAll('.lb-poster img').length,3);assert.equal(root.querySelectorAll('.lb-film details').length,0,'films without a review have no review section');
   const statsButton=[...root.querySelectorAll('button')].find(b=>b.textContent==='Stats');statsButton.click();
   assert.match(root.textContent,/Collection · 3 films/);assert.equal(root.querySelectorAll('.lb-format-legend').length,1);
-  assert.equal(root.querySelectorAll('.lb-chart-panel').length,2);
+  assert.equal(root.querySelectorAll('.lb-chart-panel').length,4);
 });
 test('copy uses a fresh snapshot; filters, direction, and resetting work with real DOM events', async () => {
   const h=await loaded(), root=h.render();
@@ -292,6 +293,10 @@ test('opening a note that starts with the library moves the cursor out of the bl
   text='Intro\n```letterboxd-library\n```';cursor={line:1,ch:3};
   h.plugin.keepLibraryRendered(leaf('source'));assert.equal(cursor.line,3);assert.equal(text,'Intro\n```letterboxd-library\n```\n','a line is added only when the block ends the note');
   cursor={line:0,ch:2};h.plugin.keepLibraryRendered(leaf('source'));assert.equal(cursor.line,0,'a cursor outside the block stays put');
+  text='```letterboxd-library\n```\n';cursor={line:1,ch:3};h.plugin.editingAt=Date.now();h.plugin.keepLibraryRendered(leaf('source'));assert.equal(cursor.line,1,'pressing Edit is not undone');
+  h.plugin.startEditing(editor);assert.equal(text,'```letterboxd-library\n\n```\n');assert.deepEqual({...cursor},{line:1,ch:0},'typing goes inside the block');
+  text='```letterboxd-library\ntab: stats\n```\n';cursor={line:2,ch:3};h.plugin.startEditing(editor);assert.deepEqual({...cursor},{line:1,ch:10});assert.match(text,/stats\n```\n$/,'nothing is added when there are options');
+  h.plugin.editingAt=0;
   const doc=text=>{const lines=text.split('\n');return {line:n=>({text:lines[n-1],number:n}),lineAt:n=>({text:lines[n],number:n+1})};},parked=(text,line)=>h.plugin.scrollHandler({state:{doc:doc(text)}},{head:line});
   assert.equal(parked('```letterboxd-library\n```\n',2),true,'the note is not scrolled to the cursor parked below the list');
   assert.equal(parked('Intro\n```letterboxd-library\n\n```\n\nMine',4),true);
@@ -572,10 +577,37 @@ test('names in the film window show your films with them, and rewatches are coun
   const h=await loaded();const [a,b]=['Alpha','Beta'].map(title=>h.plugin.data.films.find(f=>f.title===title));
   Object.assign(a,{directors:['Ann Lee'],actors:['A','B','C','D','E'],genres:['Drama'],watched:['2026-01-02','2025-01-02','2024-01-01']});b.directors=['Someone'];
   h.plugin.data.films=[...h.plugin.data.films];const root=h.render();
-  rowOf(root,'Alpha').querySelector('button.lb-film-title').click();const content=h.app.modal.contentEl;assert.match(content.textContent,/Directed by Ann LeeWith A, B, C, DDrama/);
+  rowOf(root,'Alpha').querySelector('button.lb-film-title').click();const content=h.app.modal.contentEl;assert.match(content.textContent,/Directed by Ann Lee.*3 timesWatched.*With A, B, C, D, EDrama/);
   [...content.querySelectorAll('a.lb-link')].find(a=>a.textContent==='Ann Lee').click();assert.equal(h.app.modal.closed,true);assert.equal(root.querySelector('input[type=search]').value,'director:"Ann Lee"');assert.equal(root.querySelectorAll('.lb-film').length,1);
   buttonOf(root,'Stats').click();assert.match(root.querySelector('.lb-overview').textContent,/1Rewatched/);assert.match(root.textContent,/Most watchedAlpha3 times/);
   assert.deepEqual(h.core.searchFilms(h.plugin.data.films,'rewatched').films.map(f=>f.title),['Alpha']);
+});
+test('the poster you chose on Letterboxd is used, kept, changed and forgotten along with your choice there',async()=>{
+  const h=await loaded(),chosen=(id,film='alpha')=>`https://letterboxd.com/film/${film}/poster/std/${id}/230/`,image=id=>`https://a.ltrbxd.com/own-${id}-0-230-0-345-crop.jpg`;
+  const page=id=>h.routes.set('https://letterboxd.com/reader_one/films/by/date/',{status:200,text:list([['beta','Beta',2021,4],['short','Short',1900,null]],3)+`<ul><li><div data-component-class="LazyPoster" data-item-link="/film/alpha/" data-item-name="Alpha (2020)"${id?` data-resolvable-poster-path='{"preferredAlternativePosterId":"${id}"}'`:''}></div></li></ul>`});
+  const alpha=()=>h.plugin.data.films.find(f=>f.title==='Alpha'),shown=()=>rowOf(h.render(),'Alpha').querySelector('.lb-poster img').src,asked=url=>h.requests.filter(r=>r===url).length;
+  page(121);assert.equal(await h.plugin.refresh(),true);assert.match(shown(),/example-/,'the usual poster shows while Letterboxd refuses');
+  h.routes.set(chosen(121),{status:200,text:JSON.stringify({url:image(121)})});await h.plugin.refresh();assert.match(shown(),/own-121-/);
+  const before=asked(chosen(121));await h.plugin.refresh();assert.equal(asked(chosen(121)),before,'a poster is only asked for once');assert.match(shown(),/own-121-/);
+  h.routes.set(chosen(7),{status:200,text:JSON.stringify({url:'https://evil.example/x.jpg'})});page(7);await h.plugin.refresh();assert.match(shown(),/example-/,'only pictures from Letterboxd are used');
+  page(121);h.plugin.data.films=h.plugin.data.films.map(f=>f.title==='Alpha'?{...f,posterId:'121',ownPoster:{id:'121',url:image(121)}}:f);assert.match(shown(),/own-121-/);await h.plugin.saveSettings({ownPosters:false});assert.match(shown(),/example-/);await h.plugin.saveSettings({ownPosters:true});
+  page(null);await h.plugin.refresh();assert.equal(alpha().posterId,undefined);assert.equal(alpha().ownPoster,undefined);
+});
+test('the view and what sizes the wall can be set in the settings',async()=>{
+  const h=await loaded();h.plugin.data.films=h.plugin.data.films.map(f=>({...f,average:f.title==='Alpha'?1:4.5}));const root=h.render(),area=title=>{const [,,rows,columns]=[...root.querySelectorAll('.lb-card')].find(c=>c.getAttribute('aria-label').startsWith(title)).style.gridArea.match(/\d+/g).map(Number);return rows*columns;};
+  const pick=async(value)=>{h.plugin.openSettings();const select=[...h.app.modal.contentEl.querySelectorAll('select')].find(s=>[...s.options].some(o=>o.value===value));select.value=value;select.dispatchEvent(new h.dom.window.Event('change'));await settle();};
+  await pick('wall');assert.ok(area('Alpha')>area('Beta'));await pick('average');assert.ok(area('Alpha')<area('Beta'));
+  await pick('list');assert.ok(root.querySelector('.lb-film'));assert.equal(root.querySelector('.lb-wall'),null);
+});
+test('the film window shows the backdrop, loads a missing one once, and works without pictures',async()=>{
+  const h=await loaded(),url='https://letterboxd.com/film/alpha/',alpha=()=>h.plugin.data.films.find(f=>f.title==='Alpha'),asked=()=>h.requests.filter(r=>r===url).length;
+  const open=async()=>{const root=h.render();rowOf(root,'Alpha').querySelector('button.lb-film-title').click();await settle();return h.app.modal.contentEl;};
+  assert.equal(alpha().backdrop,null);const none=asked();assert.equal((await open()).querySelectorAll('.lb-backdrop img').length,1,'the blurred poster stays');assert.equal(asked(),none,'a film known to have none is not asked for again');
+  const saved=alpha();delete saved.backdrop;const page=metadata(90);h.routes.set(url,{status:200,text:`${page.text}<div data-backdrop="https://a.ltrbxd.com/wide-1200-675-crop.jpg?v=1&amp;b=2"></div>`});
+  assert.equal((await open()).querySelector('.lb-backdrop img:last-child').src,'https://a.ltrbxd.com/wide-1200-675-crop.jpg?v=1&b=2');await h.plugin.saveQueue;assert.equal(asked(),none+1);
+  await open();assert.equal(asked(),none+1);assert.match(alpha().backdrop,/wide-/);
+  await h.plugin.saveSettings({showBackdrops:false});const calm=await open();assert.equal(calm.querySelector('.lb-backdrop'),null);assert.equal(calm.querySelectorAll('.lb-hero-poster img').length,1);
+  await h.plugin.saveSettings({showPosters:false});const plain=await open();assert.equal(plain.querySelectorAll('img').length,0);assert.match(plain.textContent,/Your rating/);
 });
 test('film notes can link people and keep their poster offline, and fall back to the online poster',async()=>{
   const h=await loaded(),alpha=h.plugin.data.films.find(f=>f.title==='Alpha'),beta=h.plugin.data.films.find(f=>f.title==='Beta');Object.assign(alpha,{directors:['Ann [A] Lee'],actors:['Bo']});
@@ -650,8 +682,8 @@ test('saving a new username loads its films, and an unknown one is explained',as
   h.routes.set('https://letterboxd.com/nobody_here/films/by/date/',{status:404,text:''});name('nobody_here');for(let i=0;i<20;i++)await settle();
   assert.match(h.plugin.error,/No Letterboxd profile found for @nobody_here/);
 });
-test('the grid is the default layout',async()=>{
-  const h=harness();h.plugin.saved=null;await h.plugin.onload();assert.equal(h.plugin.settings.layout,'grid');
+test('the poster wall is the default layout',async()=>{
+  const h=harness();h.plugin.saved=null;await h.plugin.onload();assert.equal(h.plugin.settings.layout,'wall');
 });
 test('grid view shows posters in both tabs, opens a film and is remembered',async()=>{
   const h=await loaded();await h.plugin.saveSettings({privateDiary:true});const root=h.render();
@@ -667,13 +699,14 @@ test('grid view shows posters in both tabs, opens a film and is remembered',asyn
   buttonOf(root,'Watchlist').click();assert.equal(root.querySelector('a.lb-card').getAttribute('href'),'https://letterboxd.com/film/later/');
   root.querySelector('[aria-label="List view"]').click();await settle();assert.equal(root.querySelectorAll('.lb-watchlist .lb-film').length,1);
 });
-test('the wall makes your best films big, in your library and by average on the watchlist',async()=>{
-  const h=await loaded();h.plugin.data.films=Array.from({length:20},(_,i)=>({title:`Film ${i}`,year:2020,path:`/film/film-${i}/`,poster:'https://a.ltrbxd.com/x-0-70-0-105-crop.jpg',rating:i<2 ? 5 : i<8 ? 4 : null}));
+test('the wall sizes posters by your rating, and the watchlist by the average',async()=>{
+  const h=await loaded();h.plugin.data.films=[5,4.5,4,2,null].map((rating,i)=>({title:`Film ${i}`,year:2020,path:`/film/film-${i}/`,poster:'https://a.ltrbxd.com/x-0-70-0-105-crop.jpg',rating,average:5}));
   const root=h.render();root.querySelector('[aria-label^="Poster wall"]').click();await settle();
-  assert.equal(h.plugin.saved.settings.layout,'wall');assert.equal(root.querySelectorAll('.lb-wall > .lb-card').length,20);
-  const big=[...root.querySelectorAll('.lb-card-big')];assert.deepEqual(big.map(card=>card.querySelector('.lb-card-title').textContent).sort(),['Film 0','Film 1']);assert.match(big[0].querySelector('img').getAttribute('src'),/-0-300-0-450-/);
-  h.plugin.data.watchlist={username:'reader_one',films:Array.from({length:10},(_,i)=>({title:`Later ${i}`,year:2022,path:`/film/later-${i}/`,average:3+i/10,addedOrder:i}))};
-  buttonOf(root,'Watchlist').click();assert.deepEqual([...root.querySelectorAll('.lb-card-wrap.lb-card-big .lb-card-title')].map(el=>el.textContent),['Later 9']);
+  assert.equal(h.plugin.saved.settings.layout,'wall');assert.equal(root.querySelectorAll('.lb-wall > .lb-card').length,5);
+  const span=(name)=>Number([...root.querySelectorAll('.lb-wall > *')].find(card=>card.querySelector('.lb-card-title').textContent===name).style.gridArea.match(/span (\d+)$/)[1]);
+  const spans=[0,1,2,4,3].map(i=>span(`Film ${i}`));assert.deepEqual([...spans].sort((a,b)=>b-a),spans);assert.equal(new Set(spans).size,5);assert.ok(root.querySelector('.lb-card-small'));
+  h.plugin.data.watchlist={username:'reader_one',films:[3,4.5].map((average,i)=>({title:`Later ${i}`,year:2022,path:`/film/later-${i}/`,average,addedOrder:i}))};
+  buttonOf(root,'Watchlist').click();assert.ok(span('Later 1')>span('Later 0'));assert.equal(root.querySelectorAll('.lb-card-wrap').length,2);
   assert.equal(h.render('layout: wall').querySelectorAll('.lb-wall').length,1);
 });
 test('Live Preview controls do not send mouse or typing events to the note editor',async()=>{

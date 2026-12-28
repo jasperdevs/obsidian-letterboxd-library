@@ -737,32 +737,137 @@ var require_note_suggest = __commonJS({
 // src/wall.cjs
 var require_wall = __commonJS({
   "src/wall.cjs"(exports2, module2) {
-    var SHARE = 0.12;
     var known = (value) => typeof value === "number" && Number.isFinite(value);
-    function standouts2(all, shown, { rating = (film) => film.rating, usual = all, size = 25 } = {}) {
-      const rated = usual.map(rating).filter(known).sort((a, b) => a - b), median = rated[Math.floor(rated.length / 2)] ?? 0;
-      const good = (film) => known(rating(film)) && (rating(film) >= 4 || rating(film) > median);
-      const seen = (film) => Math.min(film.watched?.length || 0, 99);
-      const better = (a, b) => (rating(b) ?? -1) - (rating(a) ?? -1) || seen(b) - seen(a) || (b.average || 0) - (a.average || 0);
-      const wanted = Math.max(1, Math.floor(all.length * SHARE)), best = all.filter(good).sort(better), picked = /* @__PURE__ */ new Set();
-      for (let i = 0; i < best.length; ) {
-        let end = i;
-        while (end < best.length && rating(best[end]) === rating(best[i])) end++;
-        if (i && end > wanted) break;
-        for (; i < end; i++) picked.add(best[i]);
-      }
-      if (best.length < wanted) {
-        const rest = all.filter((film) => !known(rating(film)) && (seen(film) > 1 || known(film.average)));
-        for (const film of rest.sort((a, b) => (seen(b) > 1) - (seen(a) > 1) || better(a, b)).slice(0, wanted - picked.size)) picked.add(film);
-      }
-      const big = /* @__PURE__ */ new Set();
-      for (let i = 0; i < shown.length; i += size) {
-        const part = shown.slice(i, i + size);
-        for (const film of part.filter((film2) => picked.has(film2)).sort(better).slice(0, Math.floor(part.length / 3))) big.add(film);
-      }
-      return big;
+    var WIDTHS = [6, 8, 10, 12, 14, 16, 20, 24, 28, 34];
+    var UNRATED = 4;
+    var COLUMN = 5.5;
+    var FEWEST = 68;
+    var AHEAD = 16;
+    var SECTION = 20;
+    var SLIGHT = 0.18;
+    var MOST = 0.42;
+    var stepOf = (rating) => known(rating) ? Math.max(0, Math.min(9, Math.round(rating * 2) - 1)) : UNRATED;
+    function wallRating2(films) {
+      return films.some((film) => known(film.rating)) ? (film) => film.rating : (film) => film.average;
     }
-    module2.exports = { standouts: standouts2 };
+    var SHAPES = WIDTHS.map((usual, step) => {
+      const least = step ? WIDTHS[step - 1] * usual : usual * usual * 0.8, most = step < 9 ? WIDTHS[step + 1] * usual : usual * usual * 1.35, shapes = [];
+      for (let width = 3; width < 60; width++) {
+        const heights = [];
+        for (let height = 3; height < 60; height++) {
+          const bend = Math.abs(Math.log(width / height)), area = width * height;
+          if (area > least && area < most && bend <= MOST) heights.push({ height, bend, cost: bend * 14 + (bend > SLIGHT ? (bend - SLIGHT) * 60 + 6 : 0) + Math.abs(Math.log(area / usual / usual)) * 4 });
+        }
+        if (heights.length) shapes.push({ width, heights });
+      }
+      return { shapes, narrowest: shapes[0].width };
+    });
+    var seeded = (seed) => () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    function attempt(skyline, queue, count, chance) {
+      const tops = skyline.slice(), columns = tops.length, left = queue.slice(), tiles = [], holes = [];
+      let bent = 0;
+      while (left.length && tiles.length < count) {
+        let from = 0;
+        for (let i = 1; i < columns; i++) if (tops[i] < tops[from]) from = i;
+        let to = from + 1;
+        while (to < columns && tops[to] === tops[from]) to++;
+        const room = to - from, y = tops[from], before = from ? tops[from - 1] - y : Infinity, after = to < columns ? tops[to] - y : Infinity;
+        const near = Math.min(AHEAD, left.length);
+        const choices = left[0].passed > AHEAD * 2 ? 1 : near;
+        let pick = null, lowest = Infinity;
+        for (let i = 0; i < choices; i++) {
+          let other = left.length === 1 ? 0 : Infinity;
+          for (let j = 0; j < near; j++) if (j !== i) other = Math.min(other, SHAPES[left[j].step].narrowest);
+          for (const { width, heights } of SHAPES[left[i].step].shapes) {
+            if (width > room) break;
+            const rest = room - width;
+            if (rest && rest < other) continue;
+            for (const { height, bend, cost } of heights) {
+              const evenBefore = height === before, evenAfter = height === after;
+              let total = cost + i * 0.35 + chance() * 4;
+              if (!rest) total -= 6;
+              if (evenBefore || evenAfter) total -= 3;
+              if (!rest && evenBefore && evenAfter) total -= 4;
+              if (!evenBefore && Math.abs(height - before) < 4) total += 2;
+              if (!rest && !evenAfter && Math.abs(height - after) < 4) total += 2;
+              if (rest && rest < 12) total += 3;
+              if (total < lowest) {
+                lowest = total;
+                pick = { i, width, height, bend };
+              }
+            }
+          }
+        }
+        if (!pick) {
+          const height = Math.min(before, after);
+          holes.push({ x: from, y, width: room, height });
+          tops.fill(y + height, from, to);
+          continue;
+        }
+        const [film] = left.splice(pick.i, 1);
+        for (let i = 0; i < pick.i; i++) left[i] = { ...left[i], passed: left[i].passed + 1 };
+        const x = before >= after ? from : to - pick.width;
+        tiles.push({ index: film.index, x, y, width: pick.width, height: pick.height });
+        bent += pick.bend + (pick.bend > SLIGHT ? pick.bend * 3 : 0);
+        tops.fill(y + pick.height, x, x + pick.width);
+      }
+      const empty = holes.reduce((sum, hole) => sum + hole.width * hole.height, 0);
+      return { tops, left, tiles, holes, empty, bent, score: empty * 3 + bent * 8 + (Math.max(...tops) - Math.min(...tops)) * (left.length ? 0.5 : 4) };
+    }
+    function fill(steps, columns, attempts) {
+      const random = seeded(7), tiles = [], holes = [];
+      let queue = steps.map((step, index) => ({ step, index, passed: 0 })), tops = Array(columns).fill(0), empty = 0, bent = 0;
+      while (queue.length) {
+        let best = null;
+        for (let i = 0; i < attempts; i++) {
+          const next = attempt(tops, queue, SECTION, i ? random : () => 0);
+          if (!best || next.score < best.score) best = next;
+          if (i >= 5 && !best.empty && best.bent < best.tiles.length * 0.05) break;
+        }
+        tiles.push(...best.tiles);
+        holes.push(...best.holes);
+        queue = best.left;
+        tops = best.tops;
+        empty += best.empty;
+        bent += best.bent;
+      }
+      return { columns, tiles, holes, empty, bent };
+    }
+    function coverHoles({ tiles, holes }) {
+      for (const hole of holes) {
+        let best = null, least = Infinity;
+        for (const tile of tiles) {
+          const x = Math.min(tile.x, hole.x), y = Math.min(tile.y, hole.y), width = Math.max(tile.x + tile.width, hole.x + hole.width) - x, height = Math.max(tile.y + tile.height, hole.y + hole.height) - y;
+          const more = width * height - tile.width * tile.height;
+          if (more < least) {
+            least = more;
+            best = { tile, x, y, width, height };
+          }
+        }
+        if (best) Object.assign(best.tile, { x: best.x, y: best.y, width: best.width, height: best.height, behind: true });
+      }
+      return tiles;
+    }
+    var recent = /* @__PURE__ */ new Map();
+    function packWall2(films, rating, width = 0) {
+      const steps = films.map((film) => stepOf(rating(film))), usual = Math.max(FEWEST, Math.round((width || 700) / COLUMN)), key = `${usual}:${steps.join("")}`;
+      if (recent.has(key)) return recent.get(key);
+      const sample = steps.slice(0, 50);
+      let columns = usual, lowest = Infinity;
+      for (let i = 0; i < 13; i++) {
+        const count = Math.round(usual * (1 + Math.ceil(i / 2) * (i % 2 ? 1 : -1) * 0.02)), { empty, bent } = fill(sample, count, 4), score = empty / count * 10 + bent / (sample.length || 1) * 30 + i * 0.05;
+        if (score < lowest) {
+          lowest = score;
+          columns = count;
+        }
+        if (!empty && bent < sample.length * 0.04) break;
+      }
+      const wall = { columns, tiles: coverHoles(fill(steps, columns, 32)) };
+      if (recent.size > 7) recent.delete(recent.keys().next().value);
+      recent.set(key, wall);
+      return wall;
+    }
+    module2.exports = { packWall: packWall2, wallRating: wallRating2, WIDTHS };
   }
 });
 
@@ -782,6 +887,13 @@ var require_search = __commonJS({
       }
       return entry;
     }
+    function viewingDays(film) {
+      if (film.watched?.length) return film.watched.map((date2) => String(date2).slice(0, 10));
+      const logged = String(film.loggedDate || ""), date = new Date(logged);
+      if (!logged || Number.isNaN(date.getTime())) return [];
+      return [logged.length === 10 ? logged : dayKey(date)];
+    }
+    var dayKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
     var isRated = (value) => Number.isFinite(value) && value >= 0.5 && value <= 5;
     var inYears = (from, to) => (film) => film.year != null && film.year >= from && film.year <= to;
     var hasRuntime = (film) => Number.isInteger(film.runtime) && film.runtime >= 0;
@@ -818,6 +930,7 @@ var require_search = __commonJS({
         return { label: `${least ? "over" : "under"} ${amount} ${unit.startsWith("h") ? "h" : "min"}`, test: (film) => hasRuntime(film) && (least ? film.runtime > minutes : film.runtime < minutes) || equal && film.runtime === minutes };
       });
       const logged = (start, label, verb) => ({ label: `${verb} ${label}`, test: (film) => (verb !== "logged" && film.watched?.length ? film.watched : [String(film.loggedDate || "")]).some((date) => date.startsWith(start)) });
+      take(/ (logged|watched|seen)(?::| )(?:on )?(\d{4}-\d{2}-\d{2})(?= )/g, ([, verb, day]) => ({ label: `${verb} ${day}`, test: (film) => viewingDays(film).includes(day) }));
       take(/ (logged|watched|seen)(?::| )(?:in )?(\d{4}(?:-\d{2})?)(?= )/g, ([, verb, date]) => logged(date, date, verb));
       take(/ (logged|watched|seen) (this year|last year|this month)(?= )/g, ([, verb, when]) => {
         const year = now.getFullYear();
@@ -883,17 +996,36 @@ var require_search = __commonJS({
       const close = !exact.length && words.length > 0;
       return { films: close ? find(nearMatcher()) : exact, labels: conditions.map((condition) => condition.label), close };
     }
-    module2.exports = { searchFilms: searchFilms2, prepareSearch: prepareSearch2, clean };
+    module2.exports = { viewingDays, dayKey, searchFilms: searchFilms2, prepareSearch: prepareSearch2, clean };
   }
 });
 
 // src/insights.cjs
 var require_insights = __commonJS({
   "src/insights.cjs"(exports2, module2) {
+    var { viewingDays, dayKey } = require_search();
     var isRated = (film) => Number.isFinite(film.rating) && film.rating >= 0.5 && film.rating <= 5;
     var mean = (films) => films.reduce((sum, film) => sum + film.rating, 0) / films.length;
     var GROUPS = [["directors", "Directors", "director"], ["actors", "Actors", "actor"], ["genres", "Genres", "genre"], ["countries", "Countries", "country"]];
     var MIN_RATED = 3;
+    var LENGTHS = [["< 1h", "Under 1 hour", 0, 60, "under 60 min"], ["1h", "1 hour to 1 hour 29", 60, 90, "over 59 min under 90 min"], ["1\xBDh", "1 hour 30 to 1 hour 59", 90, 120, "over 89 min under 120 min"], ["2h", "2 hours to 2 hours 29", 120, 150, "over 119 min under 150 min"], ["2\xBDh", "2 hours 30 to 2 hours 59", 150, 180, "over 149 min under 180 min"], ["3h+", "3 hours or more", 180, Infinity, "over 179 min"]];
+    var noon = (day) => /* @__PURE__ */ new Date(`${day}T12:00:00`);
+    function activity(films) {
+      const days = /* @__PURE__ */ new Map(), weekdays = Array(7).fill(0);
+      for (const film of films) for (const day of viewingDays(film)) if (!Number.isNaN(noon(day).getTime())) days.set(day, (days.get(day) || 0) + 1);
+      let streak = 0, run = 0, before = "", busiest = null;
+      for (const day of [...days.keys()].sort()) {
+        const date = noon(day), count = days.get(day);
+        weekdays[(date.getDay() + 6) % 7] += count;
+        date.setDate(date.getDate() - 1);
+        run = dayKey(date) === before ? run + 1 : 1;
+        before = day;
+        streak = Math.max(streak, run);
+        if (count > (busiest?.count || 0)) busiest = { day, count };
+      }
+      return { days, weekdays, streak, busiest };
+    }
+    var topFilms = (films, count) => films.filter(isRated).sort((a, b) => b.rating - a.rating || (b.watched?.length || 0) - (a.watched?.length || 0) || String(b.loggedDate || "").localeCompare(String(a.loggedDate || ""))).slice(0, count);
     function insights2(films, now = /* @__PURE__ */ new Date()) {
       const months = [];
       for (let back = 11; back >= 0; back--) {
@@ -938,12 +1070,13 @@ var require_insights = __commonJS({
           return { name, count: own.length, rated: rated.length, average: rated.length ? mean(rated) : null };
         });
       }
+      const lengths = LENGTHS.map(([key, name, from, to, query]) => ({ key, name, query, count: films.filter((film) => Number.isInteger(film.runtime) && film.runtime > 0 && film.runtime >= from && film.runtime < to).length }));
       const best = [...decades].filter(([, own]) => own.length >= MIN_RATED).map(([decade, own]) => ({ decade, average: mean(own), count: own.length })).sort((a, b) => b.average - a.average)[0] || null;
-      return { months, thisYear, reviewed, words, longest, longestWords, rewatched, mostWatched, bestDecade: best, groups, detailed: films.filter((film) => film.directors).length };
+      return { ...activity(films), lengths, top: topFilms(films, 10), months, thisYear, reviewed, words, longest, longestWords, rewatched, mostWatched, bestDecade: best, groups, detailed: films.filter((film) => film.directors).length };
     }
     function topNames2(entries, order) {
       const list = order === "rating" ? entries.filter((entry) => entry.rated >= MIN_RATED) : entries.filter((entry) => entry.count > 1);
-      return list.sort((a, b) => (order === "rating" ? b.average - a.average || b.count - a.count : b.count - a.count || (b.average || 0) - (a.average || 0)) || a.name.localeCompare(b.name)).slice(0, 8);
+      return list.sort((a, b) => (order === "rating" ? b.average - a.average || b.count - a.count : b.count - a.count || (b.average || 0) - (a.average || 0)) || a.name.localeCompare(b.name)).slice(0, 10);
     }
     function renderGroups2(panel, block, data, total, show) {
       const section = panel.createEl("section", { cls: "lb-facts-panel lb-wide" });
@@ -982,7 +1115,44 @@ var require_insights = __commonJS({
       draw();
       if (data.detailed && data.detailed < total) section.createDiv({ cls: "lb-updated", text: `Based on ${data.detailed} of ${total} films. Refresh to load the rest.` });
     }
-    module2.exports = { insights: insights2, topNames: topNames2, renderGroups: renderGroups2 };
+    function renderCalendar2(panel, data, show, now = /* @__PURE__ */ new Date()) {
+      const DAYS = 7, start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
+      start.setDate(start.getDate() - (start.getDay() + 6) % 7 - 52 * DAYS);
+      const today2 = dayKey(now), label = (day, style) => new Intl.DateTimeFormat(void 0, style).format(noon(day)), films = (count) => `${count} ${count === 1 ? "film" : "films"}`;
+      const section = panel.createEl("section", { cls: "lb-facts-panel lb-wide lb-calendar-panel" });
+      section.createDiv({ text: "Your year in films", cls: "lb-section-title" });
+      const subtitle = section.createDiv({ cls: "lb-chart-subtitle" });
+      const scroll = section.createDiv({ cls: "lb-calendar-scroll" }), grid = scroll.createDiv({ cls: "lb-calendar" });
+      let total = 0, active = 0, month = -1;
+      for (let week = 0; week < 53; week++) {
+        if (start.getMonth() !== month) {
+          if (week < 50) grid.createSpan({ text: label(dayKey(start), { month: "short" }), cls: "lb-calendar-month" }).style.gridColumn = `${week + 1} / span 4`;
+          month = start.getMonth();
+        }
+        for (let i = 0; i < DAYS; i++) {
+          const day = dayKey(start), count = data.days.get(day) || 0;
+          start.setDate(start.getDate() + 1);
+          if (day > today2) continue;
+          total += count;
+          active += Number(count > 0);
+          const cell = grid.createSpan({ cls: `lb-day lb-day-${Math.min(count, 4)}`, attr: { title: `${label(day, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}: ${count ? films(count) : "no films"}` } });
+          cell.style.gridColumn = String(week + 1);
+          cell.style.gridRow = String(i + 2);
+          if (count) cell.addEventListener("click", () => show(`watched:${day}`));
+        }
+      }
+      subtitle.textContent = `${films(total)} on ${active} ${active === 1 ? "day" : "days"} in the last 12 months`;
+      grid.setAttribute("role", "img");
+      grid.setAttribute("aria-label", subtitle.textContent);
+      const facts = section.createDiv({ cls: "lb-calendar-facts" });
+      if (data.streak > 1) facts.createSpan({ text: `Longest streak: ${data.streak} days in a row` });
+      if (data.busiest?.count > 1) facts.createSpan({ text: `Busiest day: ${label(data.busiest.day, { month: "short", day: "numeric", year: "numeric" })}, ${films(data.busiest.count)}` });
+      const view = section.ownerDocument.defaultView;
+      view?.requestAnimationFrame?.(() => {
+        scroll.scrollLeft = scroll.scrollWidth;
+      });
+    }
+    module2.exports = { renderCalendar: renderCalendar2, insights: insights2, topNames: topNames2, renderGroups: renderGroups2 };
   }
 });
 
@@ -1094,7 +1264,7 @@ var require_besties = __commonJS({
         wrap.createEl("button", { text: "Check again" }).addEventListener("click", () => besties.find());
         return;
       }
-      const posters = wrap.createDiv({ cls: "lb-favorites" }), known = new Map([...p.activeWatchlist(), ...p.activeFilms()].map((film) => [film.path, film.poster]));
+      const posters = wrap.createDiv({ cls: "lb-favorites" }), known = new Map([...p.activeWatchlist(), ...p.activeFilms()].map((film) => [film.path, p.posterOf(film)]));
       for (const { path, title } of favorites) {
         const poster = posters.createDiv({ cls: "lb-card-poster", attr: { title } });
         poster.createSpan({ text: title });
@@ -1142,15 +1312,15 @@ var { inflateSync: inflateSync2 } = (init_inflate(), __toCommonJS(inflate_export
 var { INTRO, parseDiary, changeDiary, findFilm, renderDiary, today } = require_diary();
 var { FilmNotes, SHELF, filmNote, noteName, renderNoteButton } = require_film_notes();
 var NoteSuggest = require_note_suggest();
-var { standouts } = require_wall();
+var { packWall, wallRating } = require_wall();
 var { searchFilms, prepareSearch } = require_search();
-var { insights, topNames, renderGroups } = require_insights();
+var { renderCalendar, insights, topNames, renderGroups } = require_insights();
 var { Besties, renderBesties, parseFavorites, parsePeople, combinations } = require_besties();
 var PAGE_SIZES = [25, 50, 100, 0];
 var pageSize = (value) => PAGE_SIZES.includes(value) ? value : 50;
 var LIBRARY_VIEW = "letterboxd-library-view";
 var OPTIONAL_TABS = [["watchlist", "Watchlist", "showWatchlist"], ["stats", "Stats", "showStats"], ["besties", "Besties", "showBesties"]];
-var DEFAULT_SETTINGS = { showWatchlist: true, showStats: true, showBesties: true, username: "", notePath: "Letterboxd.md", showPosters: true, refreshBeforeCopy: true, pageSize: 50, layout: "grid", privateDiary: false, diaryPath: "Letterboxd private diary.md", filmNotesFolder: "Film notes", linkPeople: false, savePosters: false };
+var DEFAULT_SETTINGS = { showWatchlist: true, showStats: true, showBesties: true, username: "", notePath: "Letterboxd.md", showPosters: true, refreshBeforeCopy: true, pageSize: 50, layout: "wall", wallSize: "own", ownPosters: true, showBackdrops: true, privateDiary: false, diaryPath: "Letterboxd private diary.md", filmNotesFolder: "Film notes", linkPeople: false, savePosters: false };
 var BASES_VERSION = "1.9.10";
 var REQUEST_CONCURRENCY = 6;
 var REQUEST_TIMEOUT = 3e4;
@@ -1231,7 +1401,8 @@ function matchByTitle(from, to) {
   };
 }
 var laterDate = (a, b) => (a || "") > (b || "") ? a : b || null;
-var detailFields = ({ runtime, releaseDate: releaseDate2, poster, average, directors, actors, genres, countries, metadataAt }) => ({ runtime, releaseDate: releaseDate2, poster, average, directors, actors, genres, countries, metadataAt });
+var detailFields = ({ runtime, releaseDate: releaseDate2, poster, backdrop, average, directors, actors, genres, countries, metadataAt }) => ({ runtime, releaseDate: releaseDate2, poster, backdrop, average, directors, actors, genres, countries, metadataAt });
+var wantsPoster = (film) => Boolean(film.posterId) && film.ownPoster?.id !== film.posterId && FILM_PATH.test(film.path);
 var kind = (f) => Number.isInteger(f.runtime) && f.runtime >= 0 ? f.runtime <= 40 ? "short" : "movie" : "unknown";
 var selected = /* @__PURE__ */ new WeakMap();
 function select(films, group = "all") {
@@ -1278,7 +1449,8 @@ function parseList(html) {
     const ratingClass = el.closest("li")?.querySelector(".rating")?.className || "";
     const rated = /\brated-(\d+)\b/.exec(ratingClass);
     const rating = rated && Number(rated[1]) >= 1 && Number(rated[1]) <= 10 ? Number(rated[1]) / 2 : null;
-    return [{ title, year: match ? Number(match[2]) : null, path: `${path}/`, runtime: null, rating }];
+    const posterId = /"preferredAlternativePosterId"\s*:\s*"(\d{1,12})"/.exec(el.dataset.resolvablePosterPath || "")?.[1];
+    return [{ title, year: match ? Number(match[2]) : null, path: `${path}/`, runtime: null, rating, ...posterId ? { posterId } : {} }];
   });
   const skipped = rows.length - films.length;
   if (skipped && !films.length) throw new Error("Letterboxd returned an unfamiliar film format. Your saved list was kept.");
@@ -1435,6 +1607,10 @@ function smallPoster(url, width = 70, height = 105) {
     return null;
   }
 }
+function backdropUrl(html) {
+  const url = /\bdata-backdrop="([^"]+)"/.exec(html)?.[1].replace(/&amp;/g, "&");
+  return smallPoster(url);
+}
 function releaseDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const year = Number(value.slice(0, 4)), month = Number(value.slice(5, 7)), day = Number(value.slice(8, 10));
@@ -1535,6 +1711,7 @@ function parseMetadata(html) {
     runtime: parseRuntime(html),
     releaseDate: releaseDate(movie?.dateCreated) || releaseDate(movie?.datePublished),
     poster: smallPoster(typeof movie?.image === "object" ? movie.image.url : movie?.image),
+    backdrop: backdropUrl(html),
     average: Number.isFinite(rating) && rating >= 0.5 && rating <= 5 ? rating : null,
     metadataAt: (/* @__PURE__ */ new Date()).toISOString()
   };
@@ -1759,6 +1936,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
   }
   onunload() {
     this.listObserver?.disconnect();
+    this.wallObserver?.disconnect();
     this.plugin.blocks.delete(this);
   }
   updateStatus() {
@@ -1794,7 +1972,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
   }
   layoutButtons(parent) {
     const p = this.plugin, group = parent.createDiv({ cls: "lb-layout", attr: { role: "group", "aria-label": "Layout" } });
-    for (const [layout, icon, label] of [["list", "list", "List view"], ["grid", "layout-grid", "Grid view"], ["wall", "layout-dashboard", "Poster wall, favorites are bigger"]])
+    for (const [layout, icon, label] of [["list", "list", "List view"], ["grid", "layout-grid", "Grid view"], ["wall", "layout-dashboard", "Poster wall, sized by rating"]])
       this.iconButton(group, icon, label, () => p.saveSettings({ layout })).setAttribute("aria-pressed", String(p.settings.layout === layout));
   }
   // Redraws the private diary sections on screen without touching the rest of the list.
@@ -1838,9 +2016,28 @@ var LibraryBlock = class extends MarkdownRenderChild {
     });
     more(Observer ? Math.max(LIST_BATCH, keep ? this.drawn || 0 : 0) : films.length);
   }
+  // Works out where every film goes on the wall and returns them in that order. The wall is packed again when its width changes.
+  packFilms(list, films, rating, redraw) {
+    const width = list.clientWidth, { columns, tiles } = packWall(films, rating, width), Observer = list.ownerDocument.defaultView?.ResizeObserver;
+    this.tiles = new Map(tiles.map((tile) => [films[tile.index], tile]));
+    list.style.setProperty("--lb-wall-columns", String(columns));
+    this.wallObserver?.disconnect();
+    if (Observer) {
+      let waiting;
+      this.wallObserver = new Observer(() => {
+        clearTimeout(waiting);
+        if (list.clientWidth && Math.abs(list.clientWidth - width) > 24) waiting = setTimeout(() => {
+          if (list.isConnected) redraw();
+        }, width ? 120 : 0);
+      });
+      this.wallObserver.observe(list);
+    }
+    return tiles.map((tile) => films[tile.index]);
+  }
   build() {
     const p = this.plugin, root = this.containerEl;
     this.listObserver?.disconnect();
+    this.wallObserver?.disconnect();
     root.empty();
     root.addClass("letterboxd-library");
     this.diarySections = [];
@@ -1932,11 +2129,19 @@ var LibraryBlock = class extends MarkdownRenderChild {
   renderStats(root, summary, extra) {
     const panel = root.createDiv({ cls: "lb-stats-grid" });
     const overview = panel.createEl("section", { cls: "lb-overview" });
-    for (const [value, label] of [[summary.total, "Films"], [extra.thisYear, "Logged this year"], [extra.months.at(-1)[1], "Logged this month"], [extra.reviewed, "Reviewed"], ...extra.rewatched ? [[extra.rewatched, "Rewatched"]] : []]) {
+    const hours = Math.round(summary.hours);
+    for (const [value, label] of [[summary.total, "Films"], [`${hours.toLocaleString()} h`, hours >= 48 ? `Watched, ${(hours / 24).toFixed(hours < 240 ? 1 : 0)} days` : "Watched"], [summary.average === null ? "\u2014" : `${summary.average.toFixed(2)} \u2605`, "Average rating"], [extra.thisYear, "Logged this year"], [extra.months.at(-1)[1], "Logged this month"], [extra.reviewed, "Reviewed"], ...extra.rewatched ? [[extra.rewatched, "Rewatched"]] : []]) {
       const item = overview.createDiv();
       item.createSpan({ text: value.toLocaleString(), cls: "lb-fact-value" });
       item.createSpan({ text: label, cls: "lb-stat-label" });
     }
+    if (extra.top.length >= 5) {
+      const section = panel.createEl("section", { cls: "lb-facts-panel lb-wide" });
+      section.createDiv({ text: "Your top films", cls: "lb-section-title" });
+      const posters = section.createDiv({ cls: "lb-grid lb-top" });
+      for (const film of extra.top) this.filmCard(posters, film, true);
+    }
+    if (extra.days.size) renderCalendar(panel, extra, (query) => this.showInLibrary(query));
     const chart = (title, subtitle, entries, format, color, onClick, short = String) => {
       const section = panel.createEl("section", { cls: `lb-chart-panel ${color}`, attr: { "aria-label": title } });
       section.createDiv({ text: title, cls: "lb-section-title" });
@@ -1974,6 +2179,12 @@ var LibraryBlock = class extends MarkdownRenderChild {
       this.query = "";
     });
     renderGroups(panel, this, extra, summary.total, (query) => this.showInLibrary(query));
+    const timed = extra.lengths.reduce((sum, { count }) => sum + count, 0), length = (key) => extra.lengths.find((entry) => entry.key === key);
+    if (timed) chart("Film length", `${summary.averageRuntime === null ? "\u2014" : Math.round(summary.averageRuntime)} min average`, extra.lengths.map(({ key, count }) => [key, count]), (key) => length(key).name, "lb-chart-orange", (key) => this.showInLibrary(length(key).query));
+    if (extra.days.size) {
+      const weekday = (day, style) => new Intl.DateTimeFormat(void 0, { weekday: style, timeZone: "UTC" }).format(new Date(Date.UTC(2024, 0, day + 1))), most = extra.weekdays.indexOf(Math.max(...extra.weekdays));
+      chart("Days of the week", `Mostly on ${weekday(most, "long")}`, extra.weekdays.map((count, day) => [day, count]), (day) => weekday(day, "long"), "lb-chart-purple", null, (day) => weekday(day, "short"));
+    }
     const details = panel.createEl("section", { cls: "lb-facts-panel" });
     details.createDiv({ text: "Runtime", cls: "lb-section-title" });
     const facts = details.createDiv({ cls: "lb-facts" });
@@ -1985,6 +2196,11 @@ var LibraryBlock = class extends MarkdownRenderChild {
     const highlight = (parent, label, film, value) => {
       if (!film) return;
       const item = parent.createDiv({ cls: "lb-highlight" });
+      const src = this.plugin.settings.showPosters && smallPoster(this.plugin.posterOf(film));
+      if (src) {
+        const image = item.createEl("img", { attr: { src, alt: "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" } });
+        image.addEventListener("error", () => image.remove(), { once: true });
+      }
       const caption = item.createDiv();
       caption.createSpan({ text: label, cls: "lb-highlight-label" });
       const url = filmUrl(film);
@@ -2050,10 +2266,10 @@ var LibraryBlock = class extends MarkdownRenderChild {
       const section = panel.createEl("section", { cls: "lb-facts-panel" });
       section.createDiv({ text: `Watchlist \xB7 ${watchlist.length} films`, cls: "lb-section-title" });
       const minutes = watchlist.reduce((sum, f) => sum + (Number.isInteger(f.runtime) && f.runtime >= 0 ? f.runtime : 0), 0);
-      const timed = watchlist.filter((f) => Number.isInteger(f.runtime) && f.runtime > 0);
+      const timed2 = watchlist.filter((f) => Number.isInteger(f.runtime) && f.runtime > 0);
       factGrid(section, [[`${Math.round(minutes / 60).toLocaleString()} h`, "To watch"], [`${watchlist.filter((f) => kind(f) === "short").length}`, "Shorts"]]);
       const best = watchlist.filter((f) => Number.isFinite(f.average)).reduce((top, f) => !top || f.average > top.average ? f : top, null);
-      const quickest = timed.reduce((top, f) => !top || f.runtime < top.runtime ? f : top, null);
+      const quickest = timed2.reduce((top, f) => !top || f.runtime < top.runtime ? f : top, null);
       highlight(section, "Best rated", best, best ? `${best.average.toFixed(2)} \u2605` : "");
       highlight(section, "Quickest", quickest, quickest ? `${quickest.runtime} min` : "");
       if (this.embed) return;
@@ -2154,8 +2370,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
       }
       pageSelect.value = String(this.page);
       totalLabel.textContent = `of ${pages}`;
-      if (this.layout === "wall") this.big = standouts(filtered, visible, { usual: films, size: LIST_BATCH });
-      this.fillList(list, visible, (film) => grid ? this.filmCard(list, film, true) : this.filmRow(list, film, true), keep);
+      this.fillList(list, this.layout === "wall" ? this.packFilms(list, visible, this.plugin.settings.wallSize === "average" ? (film) => film.average : wallRating(films), () => draw(true)) : visible, (film) => grid ? this.filmCard(list, film, true) : this.filmRow(list, film, true), keep);
     };
     const changePage = (value) => {
       this.page = value;
@@ -2218,11 +2433,16 @@ var LibraryBlock = class extends MarkdownRenderChild {
     card.addEventListener("contextmenu", (event) => this.filmMenu(event, film));
     const poster = card.createDiv({ cls: "lb-card-poster" });
     poster.createSpan({ text: film.title });
-    const big = this.layout === "wall" && this.big.has(film), [size, sharp] = big ? [[300, 450], [600, 900]] : [[150, 225], [230, 345]];
-    if (big) (own ? card : grid).classList.add("lb-card-big");
-    const src = p.settings.showPosters && smallPoster(film.poster, ...size);
+    const tile = list.classList.contains("lb-wall") && this.tiles.get(film), [size, sharp] = tile?.width >= 24 ? [[230, 345], [460, 690]] : [[150, 225], [230, 345]];
+    if (tile) {
+      const cell = own ? card : grid;
+      cell.style.gridArea = `${tile.y + 1} / ${tile.x + 1} / span ${tile.height} / span ${tile.width}`;
+      if (tile.width < 16) cell.classList.add("lb-card-small");
+      if (tile.behind) cell.classList.add("lb-card-behind");
+    }
+    const src = p.settings.showPosters && smallPoster(p.posterOf(film), ...size);
     if (src) {
-      const image = poster.createEl("img", { attr: { src, srcset: `${src} 1x, ${smallPoster(film.poster, ...sharp)} 2x`, alt: "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" } });
+      const image = poster.createEl("img", { attr: { src, srcset: `${src} 1x, ${smallPoster(p.posterOf(film), ...sharp)} 2x`, alt: "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" } });
       image.addEventListener("error", () => image.remove(), { once: true });
     }
     card.createDiv({ text: film.title, cls: "lb-card-title", attr: { title: film.title } });
@@ -2261,6 +2481,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
   openFilm(film) {
     const modal = new Modal(this.plugin.app);
     modal.titleEl.setText(LINE(film));
+    modal.modalEl?.classList.add("lb-film-modal");
     const content = modal.contentEl.createDiv({ cls: "letterboxd-library" });
     const view = Object.assign(Object.create(this), { diarySections: [], noteMarks: [], browse: (query) => {
       modal.close();
@@ -2268,68 +2489,111 @@ var LibraryBlock = class extends MarkdownRenderChild {
     } });
     this.windows.add(view);
     modal.onClose = () => this.windows.delete(view);
-    view.columnHeading(content);
-    view.filmRow(content.createDiv({ cls: "lb-list" }), film, true, true, () => modal.close());
+    view.filmWindow(content, film, () => modal.close());
     modal.open();
   }
+  // Your film on its own: the backdrop, poster, ratings and details, then your review and private diary. `close` shuts the window when its note opens.
+  filmWindow(content, film, close) {
+    const p = this.plugin, url = filmUrl(film), pictures = p.settings.showPosters, own = p.posterOf(film);
+    const picture = (parent, src, more) => {
+      const image = parent.createEl("img", { attr: { src, alt: "", decoding: "async", referrerpolicy: "no-referrer", ...more } });
+      image.addEventListener("error", () => image.remove(), { once: true });
+      return image;
+    };
+    const backdrop = pictures && p.settings.showBackdrops;
+    if (backdrop) {
+      const scene = content.createDiv({ cls: "lb-backdrop", attr: { "aria-hidden": "true" } }), blurred = smallPoster(own, 230, 345);
+      if (blurred) picture(scene, blurred, { class: "lb-backdrop-blur" });
+      p.backdrop(film).then((src) => {
+        if (!src) return;
+        const image = picture(scene, src);
+        image.addEventListener("load", () => image.classList.add("lb-loaded"), { once: true });
+      });
+    }
+    const hero = content.createDiv({ cls: `lb-hero${backdrop ? "" : " lb-hero-plain"}` });
+    if (pictures) {
+      const poster = hero.createDiv({ cls: "lb-hero-poster" }), src = smallPoster(own, 230, 345);
+      poster.createSpan({ text: film.title });
+      if (src) picture(poster, src, { srcset: `${src} 1x, ${smallPoster(own, 460, 690)} 2x` });
+    }
+    const about = hero.createDiv({ cls: "lb-hero-about" });
+    about.createEl("h2", { text: film.title, cls: "lb-hero-title", attr: { "aria-hidden": "true" } });
+    const facts = [film.year, Number.isInteger(film.runtime) && film.runtime > 0 ? `${film.runtime} min` : null].filter((value) => value != null);
+    if (facts.length) about.createDiv({ text: facts.join(" \xB7 "), cls: "lb-film-meta" });
+    const names = (parent, label, field, list, separator) => list.forEach((name, i) => {
+      parent.append(i ? separator : label);
+      parent.createEl("a", { text: name, href: "#", cls: "lb-link", attr: { "aria-label": `Show your films: ${name}` } }).addEventListener("click", (event) => {
+        event.preventDefault();
+        this.browse(`${field}:"${name}"`);
+      });
+    });
+    if (film.directors?.length) names(about.createDiv({ cls: "lb-film-meta" }), "Directed by ", "director", film.directors, ", ");
+    const body = content.createDiv({ cls: "lb-window-body" }), scores = body.createDiv({ cls: "lb-scores" });
+    const score = (value, label, spoken) => {
+      const box = scores.createDiv({ attr: { role: "img", "aria-label": spoken } });
+      box.createSpan({ text: value, cls: "lb-score" });
+      box.createSpan({ text: label, cls: "lb-stat-label" });
+    };
+    score(film.rating == null ? "\u2014" : `${film.rating} \u2605`, "Your rating", film.rating == null ? "Not rated by you" : `Your rating: ${film.rating} out of 5`);
+    score(film.average == null ? "\u2014" : `${film.average.toFixed(2)} \u2605`, "Letterboxd", film.average == null ? "Letterboxd average unavailable" : `Letterboxd average: ${film.average.toFixed(2)} out of 5`);
+    if (film.watched?.length) score(film.watched.length > 1 ? `${film.watched.length} times` : dayLabel(film.watched[0]), film.watched.length > 1 ? "Watched" : "Watched on", `Watched ${film.watched.map(dayLabel).join(", ")}`);
+    else if (film.loggedDate) score(loggedLabel(film).replace(/^Logged /, ""), "Logged on", loggedLabel(film));
+    if (film.watched?.length > 1) body.createDiv({ text: `Watched ${film.watched.map(dayLabel).join(", ")}`, cls: "lb-film-meta" });
+    if (film.actors?.length) names(body.createDiv({ cls: "lb-film-meta lb-cast" }), "With ", "actor", film.actors.slice(0, 6), ", ");
+    if (film.genres?.length) names(body.createDiv({ cls: "lb-genres" }), "", "genre", film.genres, "");
+    const actions = body.createDiv({ cls: "lb-window-actions" });
+    renderNoteButton(actions, this, film, { full: true, onOpen: close });
+    if (url) actions.createEl("a", { text: "View on Letterboxd", href: url, cls: "lb-outside", attr: { target: "_blank", rel: "noopener noreferrer" } });
+    this.filmSections(body, film, true);
+  }
   // One film row. `own` adds your rating, reviews and private diary; watchlist rows have none of them.
-  // `open` is the film on its own in a window, which `close` shuts when its note opens.
-  filmRow(list, film, own, open = false, close) {
-    const row = list.createDiv({ cls: open ? "lb-film lb-film-open" : "lb-film" });
-    if (!open) row.addEventListener("contextmenu", (event) => {
+  filmRow(list, film, own) {
+    const row = list.createDiv({ cls: "lb-film" });
+    row.addEventListener("contextmenu", (event) => {
       if (!event.target.closest("textarea,input,.lb-review-text")) this.filmMenu(event, film);
     });
     const info = row.createDiv({ cls: "lb-film-info" });
     if (this.plugin.settings.showPosters) {
       const poster = info.createDiv({ cls: "lb-poster" });
-      const src = open ? smallPoster(film.poster, 230, 345) : smallPoster(film.poster);
+      const src = smallPoster(this.plugin.posterOf(film));
       if (src) {
-        const image = poster.createEl("img", { attr: { src, alt: "", width: open ? "92" : "32", height: open ? "138" : "48", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" } });
+        const image = poster.createEl("img", { attr: { src, alt: "", width: "32", height: "48", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" } });
         image.addEventListener("error", () => image.remove(), { once: true });
       }
     }
     const caption = info.createDiv({ cls: "lb-film-caption" });
     const url = filmUrl(film);
-    if (own && !open) caption.createEl("button", { text: film.title, cls: "lb-film-title" }).addEventListener("click", () => this.openFilm(film));
-    else if (url) caption.createEl("a", { text: open ? "View on Letterboxd" : film.title, href: url, cls: "lb-film-title", attr: { target: "_blank", rel: "noopener noreferrer" } });
-    else if (!open) caption.createSpan({ text: film.title });
-    const dates = own && film.watched?.length && (open || this.sort === "watched") ? `Watched ${film.watched.map(dayLabel).join(", ")}` : null;
+    if (own) caption.createEl("button", { text: film.title, cls: "lb-film-title" }).addEventListener("click", () => this.openFilm(film));
+    else if (url) caption.createEl("a", { text: film.title, href: url, cls: "lb-film-title", attr: { target: "_blank", rel: "noopener noreferrer" } });
+    else caption.createSpan({ text: film.title });
+    const dates = own && film.watched?.length && this.sort === "watched" ? `Watched ${film.watched.map(dayLabel).join(", ")}` : null;
     const details = [film.year, Number.isInteger(film.runtime) ? `${film.runtime} min` : null, dates].filter((value) => value != null);
     if (details.length) caption.createDiv({ text: details.join(" \xB7 "), cls: "lb-film-meta" });
-    if (open) for (const [label, field, names] of [["Directed by ", "director", film.directors], ["With ", "actor", film.actors?.slice(0, 4)], ["", "genre", film.genres]]) {
-      if (!names?.length) continue;
-      const line = caption.createDiv({ cls: "lb-film-meta" });
-      names.forEach((name, i) => {
-        line.append(i ? ", " : label);
-        line.createEl("a", { text: name, href: "#", cls: "lb-link", attr: { "aria-label": `Show your films: ${name}` } }).addEventListener("click", (event) => {
-          event.preventDefault();
-          this.browse(`${field}:"${name}"`);
-        });
-      });
-    }
-    if (!open) renderNoteButton(info, this, film);
+    renderNoteButton(info, this, film);
     if (own) row.createSpan({ text: film.rating == null ? "\u2014" : `${film.rating} \u2605`, cls: "lb-rating", attr: { "aria-label": film.rating == null ? "Not rated by you" : `Your rating: ${film.rating} out of 5` } });
     row.createSpan({ text: film.average == null ? "\u2014" : film.average.toFixed(2), cls: "lb-rating lb-community", attr: { "aria-label": film.average == null ? "Letterboxd average unavailable" : `Letterboxd average: ${film.average.toFixed(2)} out of 5` } });
-    if (!own) return;
+    if (own) this.filmSections(row, film);
+  }
+  // Your reviews and private diary, folded in a row and `open` in the film's own window.
+  filmSections(row, film, open = false) {
     const reviews = film.reviews?.length ? mergeReviews([], film.reviews) : [];
     const diary = this.plugin.settings.privateDiary;
-    if (open) renderNoteButton(row, this, film, { full: true, onOpen: close });
     if (!reviews.length && !diary) return;
     const sections = row.createDiv({ cls: "lb-film-sections" });
     if (reviews.length) {
-      const details2 = sections.createEl("details", { cls: "lb-reviews lb-film-details" });
-      details2.open = open;
-      details2.createEl("summary", { text: reviews.length === 1 ? "Review" : `Reviews (${reviews.length})` });
-      if (film.loggedDate) details2.createDiv({ text: loggedLabel(film), cls: "lb-film-logged" });
+      const details = sections.createEl("details", { cls: "lb-reviews lb-film-details" });
+      details.open = open;
+      details.createEl("summary", { text: reviews.length === 1 ? "Review" : `Reviews (${reviews.length})` });
+      if (film.loggedDate && !open) details.createDiv({ text: loggedLabel(film), cls: "lb-film-logged" });
       let lastWatchedDate = null;
       for (const review of reviews) {
-        const entry = details2.createDiv({ cls: "lb-review" });
+        const entry = details.createDiv({ cls: "lb-review" });
         if (review.watchedDate && review.watchedDate !== lastWatchedDate) entry.createDiv({ text: `Watched ${review.watchedDate}`, cls: "lb-review-meta" });
         lastWatchedDate = review.watchedDate;
         entry.createDiv({ text: review.text, cls: "lb-review-text" });
       }
     }
-    if (diary) renderDiary(sections, this, film, { open, note: !reviews.length && film.loggedDate ? loggedLabel(film) : "" });
+    if (diary) renderDiary(sections, this, film, { open, note: !open && !reviews.length && film.loggedDate ? loggedLabel(film) : "" });
   }
   renderWatchlist(root, films) {
     const p = this.plugin, wrap = root.createDiv({ cls: "lb-watchlist" });
@@ -2414,8 +2678,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
       count.textContent = `${filtered.length} ${filtered.length === 1 ? "film" : "films"} to watch${note}`;
       this.noteMarks = this.noteMarks.filter((mark) => pickArea.contains(mark.el));
       if (!filtered.length) list.createDiv({ text: "No films found.", cls: "lb-empty" });
-      if (this.layout === "wall") this.big = standouts(filtered, visible, { rating: () => null, size: LIST_BATCH });
-      this.fillList(list, visible, (film) => grid ? this.filmCard(list, film, false) : this.filmRow(list, film, false), keep);
+      this.fillList(list, this.layout === "wall" ? this.packFilms(list, visible, (film) => film.average, () => draw(true)) : visible, (film) => grid ? this.filmCard(list, film, false) : this.filmRow(list, film, false), keep);
       navigation.hidden = pages === 1;
       previous.disabled = this.page === 0;
       next.disabled = this.page === pages - 1;
@@ -2531,12 +2794,20 @@ function renderSettings(el, p, close) {
   });
   noteSetting("Library note", "The note that shows your library. Pick one or type a new path.", "notePath", (notePath) => p.saveSettings({ notePath }));
   new Setting(el).setName("Refresh before copying").setDesc("Try refreshing first. Use the saved list if Letterboxd is unavailable.").addToggle((toggle) => toggle.setValue(p.settings.refreshBeforeCopy).onChange((value) => p.saveSettings({ refreshBeforeCopy: value })));
+  const choice = (name, desc, key, options) => new Setting(el).setName(name).setDesc(desc).addDropdown((dropdown) => {
+    for (const [value, text2] of options) dropdown.addOption(value, text2);
+    dropdown.setValue(p.settings[key]).onChange((value) => p.saveSettings({ [key]: value }));
+  });
+  choice("View", "How films are shown. The buttons above your films change this too.", "layout", [["list", "List"], ["grid", "Poster grid"], ["wall", "Poster wall"]]);
+  choice("Poster wall sizes", "What makes a poster bigger in your library. The watchlist always uses the Letterboxd average.", "wallSize", [["own", "Your rating"], ["average", "Letterboxd average"]]);
   new Setting(el).setName("Films per page").setDesc("Default page size for the library. Copy, export and stats always use the complete list.").addDropdown((dropdown) => {
     for (const size of PAGE_SIZES) dropdown.addOption(String(size), size ? String(size) : "All");
     dropdown.setValue(String(pageSize(p.settings.pageSize))).onChange((value) => p.saveSettings({ pageSize: pageSize(Number(value)) }));
   });
   for (const [, label, setting] of OPTIONAL_TABS) new Setting(el).setName(`${label} tab`).addToggle((toggle) => toggle.setValue(p.settings[setting]).onChange((value) => p.saveSettings({ [setting]: value })));
   new Setting(el).setName("Show posters").addToggle((toggle) => toggle.setValue(p.settings.showPosters).onChange((value) => p.saveSettings({ showPosters: value })));
+  new Setting(el).setName("Use the posters you chose").setDesc("Shows the posters you picked on Letterboxd, after a refresh. Off shows the usual ones.").addToggle((toggle) => toggle.setValue(p.settings.ownPosters).onChange((value) => p.saveSettings({ ownPosters: value })));
+  new Setting(el).setName("Show backdrops").setDesc("A wide picture from the film at the top of its window.").addToggle((toggle) => toggle.setValue(p.settings.showBackdrops).onChange((value) => p.saveSettings({ showBackdrops: value })));
   new Setting(el).setName("Film notes folder").setDesc("Where Create note saves a film\u2019s own note. You can move or rename notes later.").addText((input) => {
     input.setPlaceholder("Film notes").setValue(p.settings.filmNotesFolder);
     const commit = async () => {
@@ -2582,6 +2853,20 @@ function isParked(doc, position) {
   while (n > 1 && !/^\s*(`{3,}|~{3,})/.test(doc.line(n).text)) n--;
   return BLOCK_START.test(doc.line(n).text);
 }
+function blockAtCursor(editor) {
+  const { line } = editor.getCursor(), lines = editor.getValue().split("\n");
+  let start = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (start < 0) {
+      if (BLOCK_START.test(lines[i])) start = i;
+      continue;
+    }
+    if (!BLOCK_END.test(lines[i])) continue;
+    if (line >= start && line <= i) return { start, end: i, lines };
+    start = -1;
+  }
+  return null;
+}
 module.exports = class LetterboxdLibrary extends Plugin {
   async onload() {
     this.unloaded = false;
@@ -2615,7 +2900,24 @@ module.exports = class LetterboxdLibrary extends Plugin {
     this.addCommand({ id: "export-library", name: "Export library as CSV", callback: () => this.showExportOptions() });
     this.addCommand({ id: "import-library", name: "Import export", callback: () => this.chooseImport() });
     this.addRibbonIcon("clapperboard", "Open Letterboxd library", () => this.openView());
-    this.registerEditorExtension(EditorView.scrollHandler.of((view, range) => isParked(view.state.doc, range.head)));
+    this.registerEditorExtension(EditorView.updateListener.of((update) => {
+      if (update.view === this.editing?.cm && (update.selectionSet || update.docChanged)) this.stopEditing(update.state);
+    }));
+    this.registerEditorExtension(EditorView.scrollHandler.of((view, range) => view === this.leaving || isParked(view.state.doc, range.head)));
+    const watchEditing = (doc) => {
+      this.registerDomEvent(doc, "pointerdown", (event) => {
+        if (event.target?.closest?.(".edit-block-button, .cm-line")) this.editingAt = Date.now();
+      }, { capture: true });
+      this.registerDomEvent(doc, "click", (event) => {
+        const block = event.target?.closest?.(".edit-block-button")?.closest(".cm-lang-letterboxd-library");
+        const view = block && this.app.workspace.getLeavesOfType("markdown").map((leaf) => leaf.view).find((view2) => view2.containerEl.contains(block));
+        if (!view) return;
+        this.editingAt = Date.now();
+        window.setTimeout(() => this.startEditing(view.editor), 0);
+      }, { capture: true });
+    };
+    this.app.workspace.onLayoutReady(() => watchEditing(window.document));
+    this.registerEvent(this.app.workspace.on("window-open", (_leaf, win) => watchEditing(win.document)));
     const keep = () => {
       this.settleOpened();
       window.setTimeout(() => this.keepLibraryRendered(this.app.workspace.getMostRecentLeaf?.()), 50);
@@ -2686,23 +2988,46 @@ module.exports = class LetterboxdLibrary extends Plugin {
   // A note that starts with the library block opens with the cursor inside it, and Live Preview then shows the raw code.
   // When a note opens or is focused, a cursor sitting inside the block is moved to the line below so the library stays rendered.
   keepLibraryRendered(leaf) {
+    if (Date.now() - (this.editingAt || 0) < 1e3) return;
     const view = leaf?.view, editor = view?.editor;
     if (view?.getViewType?.() !== "markdown" || view.getMode?.() !== "source" || !editor) return;
-    const cursor = editor.getCursor(), lines = editor.getValue().split("\n");
-    let start = -1;
-    for (let i = 0; i < lines.length; i++) {
-      if (start < 0) {
-        if (BLOCK_START.test(lines[i])) start = i;
-        continue;
-      }
-      if (!BLOCK_END.test(lines[i])) continue;
-      if (cursor.line >= start && cursor.line <= i) {
-        if (i + 1 >= lines.length) editor.replaceRange("\n", { line: i, ch: lines[i].length });
-        editor.setCursor({ line: i + 1, ch: 0 });
-        return;
-      }
-      start = -1;
+    const block = blockAtCursor(editor);
+    if (!block) return;
+    if (block.end + 1 >= block.lines.length) editor.replaceRange("\n", { line: block.end, ch: block.lines[block.end].length });
+    editor.setCursor({ line: block.end + 1, ch: 0 });
+  }
+  // When the cursor leaves the block the library is drawn again above it. The page stays where it was instead of following the cursor down.
+  stopEditing({ doc, selection }) {
+    const { cm, top } = this.editing;
+    if (blockAtCursor({ getCursor: () => ({ line: doc.lineAt(selection.main.head).number - 1 }), getValue: () => doc.toString() })) return;
+    this.editing = null;
+    this.leaving = cm;
+    const used = new AbortController();
+    for (const name of ["wheel", "touchmove", "keydown"]) cm.scrollDOM.addEventListener(name, () => used.abort(), { signal: used.signal, passive: true });
+    for (const delay of [0, 60, 200, 400]) window.setTimeout(() => {
+      if (!used.signal.aborted) cm.scrollDOM.scrollTop = top;
+      if (delay < 400) return;
+      used.abort();
+      if (this.leaving === cm) this.leaving = null;
+    }, delay);
+  }
+  // Obsidian leaves the cursor on the closing line, where typing breaks the block, and the page wherever the library was scrolled to.
+  startEditing(editor) {
+    const block = blockAtCursor(editor);
+    if (!block) return;
+    const { start, end, lines } = block, empty = end === start + 1;
+    if (empty) editor.replaceRange("\n", { line: start, ch: lines[start].length });
+    editor.setCursor(empty ? { line: start + 1, ch: 0 } : { line: end - 1, ch: lines[end - 1].length });
+    const cm = editor.cm;
+    if (cm) {
+      const editing = this.editing = { cm, top: cm.scrollDOM.scrollTop };
+      const follow = () => {
+        if (this.editing === editing) editing.top = cm.scrollDOM.scrollTop;
+        else cm.scrollDOM.removeEventListener("scroll", follow);
+      };
+      cm.scrollDOM.addEventListener("scroll", follow, { passive: true });
     }
+    cm?.dispatch({ effects: EditorView.scrollIntoView(cm.state.doc.line(start + 1).from, { y: "nearest", yMargin: 48 }) });
   }
   activeFilms() {
     return this.data.username === this.settings.username ? this.data.films : [];
@@ -2780,7 +3105,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
       if (file && url && (await vault.read(file)).split(/\r?\n/).includes(`letterboxd: ${JSON.stringify(url)}`)) return file;
       path = `${base} ${suffix++}.md`;
     }
-    const poster = this.settings.showPosters ? smallPoster(film.poster, 600, 900) : null;
+    const poster = this.settings.showPosters ? smallPoster(this.posterOf(film), 600, 900) : null;
     const image = poster && this.settings.savePosters ? await this.savePoster(poster, path) : null;
     return this.createNote(path, filmNote(film, { url, poster, image, linkPeople: this.settings.linkPeople, reviews: film.reviews?.length ? mergeReviews([], film.reviews) : [] }));
   }
@@ -2918,7 +3243,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
       if (settings.pageSize !== this.settings.pageSize) for (const block of this.blocks) block.page = 0;
       this.settings = settings;
       if (changed.some((key) => ["privateDiary", "diaryPath"].includes(key))) await this.loadDiary();
-      if (changed.some((key) => ["username", "showPosters", "pageSize", "layout", "privateDiary", ...OPTIONAL_TABS.map(([, , setting]) => setting)].includes(key))) this.redraw();
+      if (changed.some((key) => ["username", "showPosters", "pageSize", "layout", "wallSize", "ownPosters", "privateDiary", ...OPTIONAL_TABS.map(([, , setting]) => setting)].includes(key))) this.redraw();
     });
   }
   checkOutdated() {
@@ -3141,6 +3466,47 @@ module.exports = class LetterboxdLibrary extends Plugin {
       }
     });
     return films.filter((film) => !film.metadataAt).length;
+  }
+  // The poster you chose on Letterboxd, or else the film's usual one.
+  posterOf(film) {
+    return this.settings.ownPosters && film.ownPoster?.id === film.posterId && film.ownPoster?.url || film.poster;
+  }
+  // Finds the posters you chose on Letterboxd. What it refuses now is asked for again at the next refresh, and the usual poster shows until then.
+  async loadPosters(films) {
+    const wanted = films.filter(wantsPoster);
+    let done = 0, failedInRow = 0;
+    await pool(wanted, REQUEST_CONCURRENCY, async (film) => {
+      if (this.unloaded || failedInRow >= DETAIL_FAILURE_LIMIT) return;
+      try {
+        const response = await request({ url: `https://letterboxd.com${film.path}poster/std/${film.posterId}/230/`, throw: false });
+        const url = response.status === 200 && smallPoster(JSON.parse(response.text).url);
+        if (!url) throw new Error("No poster.");
+        film.ownPoster = { id: film.posterId, url };
+        failedInRow = 0;
+      } catch {
+        failedInRow++;
+      }
+      done++;
+      if (wanted.length > EARLY_SAVE_SIZE && done % 10 === 0) {
+        this.progress = `Loading your posters\u2026 ${done}/${wanted.length}`;
+        this.updateStatus();
+      }
+    });
+  }
+  // The film's backdrop. Libraries loaded before backdrops were kept ask for it once, when the film is opened.
+  async backdrop(film) {
+    if (film.backdrop !== void 0 || !filmUrl(film)) return film.backdrop || null;
+    try {
+      const { backdrop } = await this.metadata(film);
+      film.backdrop = backdrop;
+      const saved = this.activeFilms().find((one) => one.path === film.path);
+      if (saved) {
+        saved.backdrop = backdrop;
+        await this.enqueueSave(() => this.unloaded ? null : this.saveData({ ...this.data, settings: this.settings }));
+      }
+    } catch {
+    }
+    return film.backdrop || null;
   }
   // Saves and shows copies of the lists, because the originals are still being filled in.
   async commitEarly(next) {
@@ -3369,7 +3735,8 @@ module.exports = class LetterboxdLibrary extends Plugin {
       const films = found ? [...found.values()].map((f) => {
         const old = cache.get(filmUrl(f)) || sameFilm(f);
         matched.add(old);
-        return { ...old, ...f, ...old?.watched || watches.has(f.path) ? { watched: latestFirst([...old?.watched || [], ...watches.get(f.path) || []]) } : {}, year: f.year ?? old?.year ?? null, runtime: old?.runtime ?? f.runtime, reviews: mergeReviews(old?.reviews || [], recentReviews.get(f.path) || []) };
+        const { posterId, ownPoster, ...saved } = old || {};
+        return { ...recentOnly ? old : ownPoster && ownPoster.id === f.posterId ? { ...saved, ownPoster } : saved, ...f, ...old?.watched || watches.has(f.path) ? { watched: latestFirst([...old?.watched || [], ...watches.get(f.path) || []]) } : {}, year: f.year ?? old?.year ?? null, runtime: old?.runtime ?? f.runtime, reviews: mergeReviews(old?.reviews || [], recentReviews.get(f.path) || []) };
       }) : this.activeFilms();
       const unmatched = found?.skipped ? this.activeFilms().filter((film) => !matched.has(film)) : [];
       if (unmatched.length <= found?.skipped) films.push(...unmatched);
@@ -3389,10 +3756,11 @@ module.exports = class LetterboxdLibrary extends Plugin {
         missing.push(...items.filter((item) => !item.metadataAt && (!found || !libraryByPath.has(item.path))));
         watchlist = { username: this.settings.username, films: items, lastSync: (/* @__PURE__ */ new Date()).toISOString() };
       } else this.watchlistError = watchlist?.imported ? "Showing your imported watchlist. The live watchlist is private or unavailable." : `Watchlist unavailable.${/unfamiliar|incomplete/.test(watchlistFound?.message || "") ? "" : " It may be private."}${watchlistFound?.message ? " " + watchlistFound.message : ""}`;
-      const backfill = found && !this.copying ? films.filter((film) => film.metadataAt && !film.directors && !stale.includes(film)).slice(0, BACKFILL_PER_REFRESH) : [];
+      const backfill = found && !this.copying ? films.filter((film) => film.metadataAt && (!film.directors || this.settings.showBackdrops && film.backdrop === void 0) && !stale.includes(film)).slice(0, BACKFILL_PER_REFRESH) : [];
       const library = () => ({ films, username: this.settings.username, lastSync: (/* @__PURE__ */ new Date()).toISOString(), watchlist });
-      if (found && missing.length + backfill.length > EARLY_SAVE_SIZE && !await this.commitEarly(library())) return false;
+      if (found && missing.length + backfill.length + (this.copying || !this.settings.ownPosters ? 0 : films.filter(wantsPoster).length) > EARLY_SAVE_SIZE && !await this.commitEarly(library())) return false;
       const failed = await this.loadDetails([...missing, ...stale, ...backfill], missing.length || backfill.length ? "Loading film details\u2026" : "");
+      if (found && !this.copying && this.settings.ownPosters) await this.loadPosters(films);
       if (watchlistFound instanceof Map) for (const item of watchlist.films) {
         const watched = libraryByPath.get(item.path);
         if (watched?.metadataAt) {

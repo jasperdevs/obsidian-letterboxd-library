@@ -78,7 +78,7 @@ class Plugin {
   async loadData() { return structuredClone(this.saved); }
   async saveData(data) { this.saved = structuredClone(data); }
   registerMarkdownCodeBlockProcessor(_language, callback) { this.processor = callback; }
-  registerView() {} addSettingTab() {} addCommand() {} addRibbonIcon() {} registerEvent() {} registerEditorExtension() {}
+  registerView() {} addSettingTab() {} addCommand() {} addRibbonIcon() {} registerEvent() {} registerEditorExtension() {} registerDomEvent() {}
 }
 class MarkdownRenderChild {
   constructor(el) { this.containerEl = el; }
@@ -86,7 +86,7 @@ class MarkdownRenderChild {
 }
 class Modal {
   constructor() {
-    this.dialog = document.createElement('dialog'); this.dialog.className = 'ob-modal';
+    this.dialog = this.modalEl = document.createElement('dialog'); this.dialog.className = 'ob-modal';
     const close = this.dialog.createEl('button', { cls: 'clickable-icon ob-close', attr: { 'aria-label': 'Close' } });
     setIcon(close, 'x'); close.addEventListener('click', () => this.close());
     this.titleEl = this.dialog.createDiv({ cls: 'ob-modal-title' });
@@ -157,7 +157,7 @@ class ItemView {}
 class AbstractInputSuggest { constructor(_app, inputEl) { this.inputEl = inputEl; } }
 
 module.exports = {
-  EditorView: { scrollHandler: { of() {} } }, app, Plugin, PluginSettingTab, Setting, Menu, Modal, ItemView, MarkdownRenderChild, AbstractInputSuggest, Notice, setIcon,
+  EditorView: { scrollHandler: { of() {} }, updateListener: { of() {} } }, app, Plugin, PluginSettingTab, Setting, Menu, Modal, ItemView, MarkdownRenderChild, AbstractInputSuggest, Notice, setIcon,
   Platform: { get isMobile() { return innerWidth < 640; } },
   requireApiVersion: () => false,
   requestUrl: async () => ({ status: 503, text: '' })

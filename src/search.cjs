@@ -13,6 +13,14 @@ function index(film) {
   }
   return entry;
 }
+// The days a film was watched, or logged when that is all Letterboxd gave. A log time counts on the day it was where you are.
+function viewingDays(film) {
+  if(film.watched?.length)return film.watched.map(date => String(date).slice(0, 10));
+  const logged = String(film.loggedDate || ''), date = new Date(logged);
+  if(!logged || Number.isNaN(date.getTime()))return [];
+  return [logged.length === 10 ? logged : dayKey(date)];
+}
+const dayKey = date => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 const isRated = value => Number.isFinite(value) && value >= .5 && value <= 5;
 const inYears = (from, to) => film => film.year != null && film.year >= from && film.year <= to;
 const hasRuntime = film => Number.isInteger(film.runtime) && film.runtime >= 0;
@@ -43,6 +51,7 @@ function parseSearch(query, { rating = film => film.rating, now = new Date() } =
     return { label: `${least ? 'over' : 'under'} ${amount} ${unit.startsWith('h') ? 'h' : 'min'}`, test: film => hasRuntime(film) && (least ? film.runtime > minutes : film.runtime < minutes) || equal && film.runtime === minutes };
   });
   const logged = (start, label, verb) => ({ label: `${verb} ${label}`, test: film => (verb !== 'logged' && film.watched?.length ? film.watched : [String(film.loggedDate || '')]).some(date => date.startsWith(start)) });
+  take(/ (logged|watched|seen)(?::| )(?:on )?(\d{4}-\d{2}-\d{2})(?= )/g, ([, verb, day]) => ({ label: `${verb} ${day}`, test: film => viewingDays(film).includes(day) }));
   take(/ (logged|watched|seen)(?::| )(?:in )?(\d{4}(?:-\d{2})?)(?= )/g, ([, verb, date]) => logged(date, date, verb));
   take(/ (logged|watched|seen) (this year|last year|this month)(?= )/g, ([, verb, when]) => {
     const year = now.getFullYear();
@@ -112,4 +121,4 @@ function searchFilms(films, query, options) {
   const close = !exact.length && words.length > 0;
   return { films: close ? find(nearMatcher()) : exact, labels: conditions.map(condition => condition.label), close };
 }
-module.exports = { searchFilms, prepareSearch, clean };
+module.exports = { viewingDays, dayKey, searchFilms, prepareSearch, clean };

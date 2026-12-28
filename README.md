@@ -15,7 +15,7 @@ Your Letterboxd films, watchlist and stats, inside Obsidian.
 <img src="assets/watchlist-feature.png" width="49%" alt="Watchlist with Pick a movie"> <img src="assets/stats-feature.png" width="49%" alt="Stats tab">
 <img src="assets/besties-feature.png" width="49%" alt="Besties tab"> <img src="assets/mobile-feature.png" width="49%" alt="The library and Besties on phones">
 
-Posters and reviews • List, poster grid, or a wall where your favorites are bigger • Watchlist with Pick a movie • Smart search • Besties • Film notes • Private diary • Clickable stats • One-click copy by rating • CSV export • Mobile ready
+Posters and reviews • List, poster grid, or a wall where every half star makes a poster bigger • Watchlist with Pick a movie • Smart search • Besties • Film notes • Private diary • Clickable stats • One-click copy by rating • CSV export • Mobile ready
 
 ## Install
 
@@ -40,20 +40,20 @@ limit: 6
 ```
 ````
 
-`tab` is `library`, `watchlist` or `stats`, `search` takes anything the search box does, `limit` is how many films to show, and `layout` is `list`, `grid` or `wall` (your highest rated films are bigger). All are optional.
+`tab` is `library`, `watchlist` or `stats`, `search` takes anything the search box does, `limit` is how many films to show, and `layout` is `list`, `grid` or `wall` (posters sized by your rating). All are optional.
 
 **Film shelf** in the settings opens a wall of posters for your film notes, made with Obsidian Bases (Obsidian 1.9.10 or newer). New notes can also link directors and cast, and keep their poster in your vault for offline use. Both are off by default.
 
 **Private diary** (off by default) is for short dated entries under each film, all saved together in one note.
 
-**Besties** finds people who share 1, 2, 3 or all 4 of your favorite films. Tabs you do not use can be turned off in the settings.
+**Besties** finds people who share 1, 2, 3 or all 4 of your favorite films. Tabs you do not use, backdrops and the posters you chose on Letterboxd can be turned off in the settings.
 
 Use the **List history** button to restore an earlier copy of your watched films and watchlist. The plugin keeps up to five snapshots in a separate file in your vault's Obsidian configuration folder, so you can recover a list even if the plugin's data file is lost.
 
 ## Privacy
 
 No password, API key, telemetry or background polling. Everything stays in your vault, including the optional private diary.<br>
-It only contacts letterboxd.com (and its poster CDN) when you refresh, show posters or open Besties.
+It only contacts letterboxd.com (and its poster CDN) when you refresh, show posters, open a film or open Besties.
 
 ## Contributing
 

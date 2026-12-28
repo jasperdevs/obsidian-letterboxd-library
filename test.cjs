@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const path=require('node:path');
-const sandbox={URL,TextDecoder,setTimeout,clearTimeout, module:{exports:{}},require:(name)=>name==='obsidian'?{Platform:{isMobile:false},Plugin:class{},PluginSettingTab:class{},ItemView:class{},AbstractInputSuggest:class{},MarkdownRenderChild:class{},Notice:class{},requestUrl:()=>{},requireApiVersion:()=>true}:name==='@codemirror/view'?{EditorView:{scrollHandler:{of:handler=>handler}}}:require(name)};
+const sandbox={URL,TextDecoder,setTimeout,clearTimeout, module:{exports:{}},require:(name)=>name==='obsidian'?{Platform:{isMobile:false},Plugin:class{},PluginSettingTab:class{},ItemView:class{},AbstractInputSuggest:class{},MarkdownRenderChild:class{},Notice:class{},requestUrl:()=>{},requireApiVersion:()=>true}:name==='@codemirror/view'?{EditorView:{scrollHandler:{of:handler=>handler},updateListener:{of:handler=>handler}}}:require(name)};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'main.js'),'utf8'),sandbox);
 const {text,select,kind,parseRuntime,parseCsv,watchedFromZip}=sandbox.module.exports.core;
 const films=[{title:'Zulu',year:2000,path:'/film/zulu/',runtime:90},{title:'A short, "yes"',year:1900,path:'/film/a/',runtime:40},{title:'Unknown',year:2026,path:'/film/u/',runtime:null}];
@@ -228,6 +228,14 @@ test('search forgives typos only when nothing matches exactly',()=>{
  const typo=searchFilms(catalog,'lost higway');assert.equal(typo.close,true);assert.equal(typo.films[0].title,'Lost Highway');
  assert.equal(found('amleie'),'Amélie');assert.equal(searchFilms(catalog,'lost').close,false);assert.equal(found('zzzzzz'),'');assert.equal(found('(((' ),'');
 });
+test('insights find streaks, the busiest day, weekdays, lengths and top films, and a day can be searched',()=>{
+ const film=(title,more)=>({title,year:2020,...more}),list=[film('A',{watched:['2026-02-28','2026-03-02'],runtime:59,rating:5}),film('B',{watched:['2026-03-01'],runtime:60,rating:4}),film('C',{loggedDate:'2026-03-01',runtime:180,rating:5}),film('D',{loggedDate:new Date(2026,2,1,23,30).toISOString(),runtime:0,rating:null}),film('E',{loggedDate:'not a date'}),film('F',{})];
+ const data=insights(list,new Date(2026,2,3));assert.equal(data.streak,3,'a run continues across a month');assert.deepEqual({...data.busiest},{day:'2026-03-01',count:3});
+ assert.deepEqual([...data.weekdays],[1,0,0,0,0,1,3]);assert.deepEqual([...data.lengths].map(entry=>entry.count),[1,1,0,0,0,1]);assert.deepEqual([...data.top].map(entry=>entry.title),['A','C','B']);
+ assert.deepEqual([...searchFilms(list,'watched:2026-03-01').films].map(entry=>entry.title).sort(),['B','C','D']);
+ for(const entry of data.lengths)assert.equal(searchFilms(list.filter(one=>one.runtime),entry.query).films.length,entry.count,entry.query);
+ const none=insights([]);assert.equal(none.streak,0);assert.equal(none.busiest,null);assert.equal(none.top.length,0);
+});
 test('insights count activity, reviews and the names you watch most',()=>{
  const data=insights(catalog,new Date(2026,11,1));
  assert.equal(data.months.length,12);assert.equal(data.months[0][0],'2026-01');assert.equal(data.months[9][1],1);assert.equal(data.thisYear,1);assert.equal(data.words,3);assert.equal(data.longest.title,'Lost Highway');assert.equal(data.detailed,4);
@@ -237,24 +245,27 @@ test('insights count activity, reviews and the names you watch most',()=>{
 test('besties look up every combination of favorites, all four first',()=>{
  const groups=combinations([1,2,3,4]);assert.equal(groups.length,11);assert.equal(groups[0].length,4);assert.equal(groups.at(-1).length,2);assert.equal(combinations([]).length,0);
 });
-test('big posters on the wall make sense however someone rates', () => {
-  const { standouts } = require('./src/wall.cjs');
-  const make = (n, more) => Array.from({ length: n }, (_, i) => ({ id: i, rating: null, ...more(i) }));
-  const ids = (films, shown = films, options) => [...standouts(films, shown, options)].map(film => film.id).sort((a, b) => a-b);
-  // Nobody rated anything: rewatched films first, then the highest averages.
-  assert.deepEqual(ids(make(25, i => ({ average: i/10, watched: i === 3 ? ['a','b'] : ['a'] }))), [3, 23, 24]);
-  // Only a few ratings: those count, the average fills the rest, and a film rated low is never big.
-  assert.deepEqual(ids(make(25, i => ({ rating: i === 0 ? 5 : i === 1 ? 1 : null, average: i === 1 ? 5 : i/10 }))), [0, 23, 24]);
-  // Everything rated the same: still a mix of sizes.
-  const same = ids(make(50, () => ({ rating: 5 })));
-  assert.equal(same.length, 16);
-  // A strict rater's best films are big although they are below 4 stars.
-  assert.deepEqual(ids(make(25, i => ({ rating: i < 2 ? 3 : 1.5 }))), [0, 1]);
-  // Sorted by rating, the first page is not all big, and showing only low ratings makes nothing big.
-  const sorted = make(400, i => ({ rating: i < 40 ? 5 : i < 200 ? 3.5 : 2 }));
-  assert.equal(ids(sorted, sorted.slice(0, 25)).length, 8);
-  assert.deepEqual(ids(sorted.slice(200), sorted.slice(200), { usual: sorted }), []);
-  // Too few films, or nothing known about them: every poster is the same size.
-  assert.deepEqual(ids([]), []); assert.deepEqual(ids(make(2, () => ({ rating: 5 }))), []);
-  assert.deepEqual(ids(make(30, () => ({}))), []);
+test('every half star has its own poster size on the wall, and no spot is left empty', () => {
+  const { packWall, wallRating, WIDTHS } = require('./src/wall.cjs');
+  // Your ratings decide, even when only one film is rated. The average is for libraries without any.
+  assert.equal(wallRating([{ rating: 2, average: 4 }, { average: 4.5 }])({ average: 4.5 }), undefined);
+  assert.equal(wallRating([{ rating: null, average: 4 }])({ rating: null, average: 4 }), 4);
+  let seed = 7; const random = () => (seed = seed*16807%2147483647)/2147483647;
+  const mixed = Array.from({ length: 200 }, () => ({ rating: random() < .15 ? null : Math.ceil(random()*10)/2 }));
+  const lists = { mixed, sorted: [...mixed].sort((a, b) => (b.rating || 0)-(a.rating || 0)), same: Array(50).fill(0).map(() => ({ rating: 5 })), low: Array(50).fill(0).map(() => ({ rating: .5 })), unrated: Array(30).fill(0).map(() => ({})), odd: [{ rating: 9 }, { rating: 0 }, { rating: NaN }], one: [{ rating: 3 }], none: [] };
+  for(const [name, films] of Object.entries(lists))for(const width of [0, 150, 343, 820, 1600]) {
+    const { columns, tiles } = packWall(films, film => film.rating, width), wall = new Set(), bottoms = Array(columns).fill(0);
+    assert.deepEqual(tiles.map(tile => tile.index).sort((a, b) => a-b), films.map((_, i) => i), `${name} shows every film once`);
+    for(const tile of tiles) {
+      assert.ok(tile.x >= 0 && tile.y >= 0 && tile.x+tile.width <= columns, `${name} stays inside at ${width}`);
+      for(let y=tile.y;y<tile.y+tile.height;y++)for(let x=tile.x;x<tile.x+tile.width;x++) { const spot = y*1000+x; if(!tile.behind)assert.ok(!wall.has(-spot-1), `${name} overlaps at ${width}`); if(!tile.behind)wall.add(-spot-1); wall.add(spot); bottoms[x] = Math.max(bottoms[x], y+1); }
+      const step = Math.round(films[tile.index].rating*2)-1, area = tile.width*tile.height;
+      if(tile.behind || !(step >= 0 && step < 10))continue;
+      if(step)assert.ok(area > WIDTHS[step]*WIDTHS[step-1], `${name}: ${(step+1)/2} stars stays bigger than half a star less`);
+      if(step < 9)assert.ok(area < WIDTHS[step]*WIDTHS[step+1], `${name}: ${(step+1)/2} stars stays smaller than half a star more`);
+    }
+    // Between two posters in a column there is always a poster. Only a last row can end before the right edge.
+    for(let x=0;x<columns;x++)for(let y=0;y<bottoms[x];y++)assert.ok(wall.has(y*1000+x), `${name} has a gap at ${x},${y} when ${width} wide`);
+    if(films.length)assert.ok(tiles.every((tile, i) => Math.abs(tile.index-i) < 60), `${name} keeps close to its order`);
+  }
 });

@@ -1,34 +1,127 @@
-// Chooses which posters are shown big on the wall: your highest rated films.
-// Without enough good ratings of your own, films you rewatched and then the Letterboxd average decide.
-const SHARE = .12;
+// The poster wall: every half star has its own poster size, and the posters fill the wall without gaps.
+// Each poster may be slightly wider, narrower, taller or shorter than usual to fit its spot, but never reaches the size of the next half star.
 const known = value => typeof value === 'number' && Number.isFinite(value);
+// Poster widths from half a star to five stars, in columns. A usual poster is as many rows high, and rows are half again as tall as columns are wide.
+const WIDTHS = [6, 8, 10, 12, 14, 16, 20, 24, 28, 34], UNRATED = 4;
+const COLUMN = 5.5, FEWEST = 68, AHEAD = 16, SECTION = 20;
+// How far a poster's shape may differ from 2:3, as a logarithm: hardly noticeable, and only when nothing else fits.
+const SLIGHT = .18, MOST = .42;
 
-// `all` is the whole list, `shown` the films on this page in order. Both views draw `size` films at a time.
-// Returns a set of the films in `shown` that are big.
-function standouts(all, shown, { rating = film => film.rating, usual = all, size = 25 } = {}) {
-  const rated = usual.map(rating).filter(known).sort((a, b) => a-b), median = rated[Math.floor(rated.length/2)] ?? 0;
-  // A film rated low is never big, but the best films of a strict rater are.
-  const good = film => known(rating(film)) && (rating(film) >= 4 || rating(film) > median);
-  const seen = film => Math.min(film.watched?.length || 0, 99);
-  const better = (a, b) => (rating(b) ?? -1)-(rating(a) ?? -1) || seen(b)-seen(a) || (b.average || 0)-(a.average || 0);
-  const wanted = Math.max(1, Math.floor(all.length*SHARE)), best = all.filter(good).sort(better), picked = new Set();
-  // Films with the same rating are big together, so the size keeps its meaning.
-  for(let i=0;i<best.length;) {
-    let end = i;
-    while(end < best.length && rating(best[end]) === rating(best[i]))end++;
-    if(i && end > wanted)break;
-    for(;i<end;i++)picked.add(best[i]);
+const stepOf = rating => known(rating) ? Math.max(0, Math.min(9, Math.round(rating*2)-1)) : UNRATED;
+// Your rating decides. The Letterboxd average only does in a library without a single rating.
+function wallRating(films) { return films.some(film => known(film.rating)) ? film => film.rating : film => film.average; }
+
+// Every width and height each step may have, with how much that costs.
+const SHAPES = WIDTHS.map((usual, step) => {
+  const least = step ? WIDTHS[step-1]*usual : usual*usual*.8, most = step < 9 ? WIDTHS[step+1]*usual : usual*usual*1.35, shapes = [];
+  for(let width=3;width<60;width++) {
+    const heights = [];
+    for(let height=3;height<60;height++) {
+      const bend = Math.abs(Math.log(width/height)), area = width*height;
+      if(area > least && area < most && bend <= MOST)heights.push({ height, bend, cost: bend*14+(bend > SLIGHT ? (bend-SLIGHT)*60+6 : 0)+Math.abs(Math.log(area/usual/usual))*4 });
+    }
+    if(heights.length)shapes.push({ width, heights });
   }
-  if(best.length < wanted) {
-    const rest = all.filter(film => !known(rating(film)) && (seen(film) > 1 || known(film.average)));
-    for(const film of rest.sort((a, b) => (seen(b) > 1)-(seen(a) > 1) || better(a, b)).slice(0, wanted-picked.size))picked.add(film);
+  return { shapes, narrowest: shapes[0].width };
+});
+// The same films always give the same wall.
+const seeded = seed => () => (seed = seed*16807%2147483647)/2147483647;
+
+// Places up to `count` films from the queue on top of `skyline`, each in the lowest free spot. `chance` varies the choices between attempts.
+function attempt(skyline, queue, count, chance) {
+  const tops = skyline.slice(), columns = tops.length, left = queue.slice(), tiles = [], holes = [];
+  let bent = 0;
+  while(left.length && tiles.length < count) {
+    let from = 0;
+    for(let i=1;i<columns;i++)if(tops[i] < tops[from])from = i;
+    let to = from+1;
+    while(to < columns && tops[to] === tops[from])to++;
+    const room = to-from, y = tops[from], before = from ? tops[from-1]-y : Infinity, after = to < columns ? tops[to]-y : Infinity;
+    const near = Math.min(AHEAD, left.length);
+    // A film passed over too often goes next, so films stay close to their order.
+    const choices = left[0].passed > AHEAD*2 ? 1 : near;
+    let pick = null, lowest = Infinity;
+    for(let i=0;i<choices;i++) {
+      // Space beside the poster has to fit another film.
+      let other = left.length === 1 ? 0 : Infinity;
+      for(let j=0;j<near;j++)if(j !== i)other = Math.min(other, SHAPES[left[j].step].narrowest);
+      for(const { width, heights } of SHAPES[left[i].step].shapes) {
+        if(width > room)break;
+        const rest = room-width;
+        if(rest && rest < other)continue;
+        for(const { height, bend, cost } of heights) {
+          const evenBefore = height === before, evenAfter = height === after;
+          let total = cost+i*.35+chance()*4;
+          if(!rest)total -= 6;
+          if(evenBefore || evenAfter)total -= 3;
+          if(!rest && evenBefore && evenAfter)total -= 4;
+          if(!evenBefore && Math.abs(height-before) < 4)total += 2;
+          if(!rest && !evenAfter && Math.abs(height-after) < 4)total += 2;
+          if(rest && rest < 12)total += 3;
+          if(total < lowest) { lowest = total; pick = { i, width, height, bend }; }
+        }
+      }
+    }
+    if(!pick) {
+      const height = Math.min(before, after);
+      holes.push({ x: from, y, width: room, height });
+      tops.fill(y+height, from, to);
+      continue;
+    }
+    const [film] = left.splice(pick.i, 1);
+    for(let i=0;i<pick.i;i++)left[i] = { ...left[i], passed: left[i].passed+1 };
+    // Next to the taller neighbour, so the free space stays in one piece.
+    const x = before >= after ? from : to-pick.width;
+    tiles.push({ index: film.index, x, y, width: pick.width, height: pick.height });
+    bent += pick.bend+(pick.bend > SLIGHT ? pick.bend*3 : 0);
+    tops.fill(y+pick.height, x, x+pick.width);
   }
-  // Never more than a third of any stretch, or a list sorted by rating would start with only big posters.
-  const big = new Set();
-  for(let i=0;i<shown.length;i+=size) {
-    const part = shown.slice(i, i+size);
-    for(const film of part.filter(film => picked.has(film)).sort(better).slice(0, Math.floor(part.length/3)))big.add(film);
-  }
-  return big;
+  const empty = holes.reduce((sum, hole) => sum+hole.width*hole.height, 0);
+  return { tops, left, tiles, holes, empty, bent, score: empty*3+bent*8+(Math.max(...tops)-Math.min(...tops))*(left.length ? .5 : 4) };
 }
-module.exports = { standouts };
+// Fills the wall section by section and keeps the best of several attempts at each.
+function fill(steps, columns, attempts) {
+  const random = seeded(7), tiles = [], holes = [];
+  let queue = steps.map((step, index) => ({ step, index, passed: 0 })), tops = Array(columns).fill(0), empty = 0, bent = 0;
+  while(queue.length) {
+    let best = null;
+    for(let i=0;i<attempts;i++) {
+      const next = attempt(tops, queue, SECTION, i ? random : () => 0);
+      if(!best || next.score < best.score)best = next;
+      if(i >= 5 && !best.empty && best.bent < best.tiles.length*.05)break;
+    }
+    tiles.push(...best.tiles); holes.push(...best.holes); queue = best.left; tops = best.tops; empty += best.empty; bent += best.bent;
+  }
+  return { columns, tiles, holes, empty, bent };
+}
+// The rare spot nothing fits is covered by the neighbour that has to grow least. It lies behind the others, so only the spot shows more of it.
+function coverHoles({ tiles, holes }) {
+  for(const hole of holes) {
+    let best = null, least = Infinity;
+    for(const tile of tiles) {
+      const x = Math.min(tile.x, hole.x), y = Math.min(tile.y, hole.y), width = Math.max(tile.x+tile.width, hole.x+hole.width)-x, height = Math.max(tile.y+tile.height, hole.y+hole.height)-y;
+      const more = width*height-tile.width*tile.height;
+      if(more < least) { least = more; best = { tile, x, y, width, height }; }
+    }
+    if(best)Object.assign(best.tile, { x: best.x, y: best.y, width: best.width, height: best.height, behind: true });
+  }
+  return tiles;
+}
+const recent = new Map();
+// Returns the number of columns and the tiles in the order they are placed. Close to the usual column width, the count that fits these films best is used.
+function packWall(films, rating, width = 0) {
+  const steps = films.map(film => stepOf(rating(film))), usual = Math.max(FEWEST, Math.round((width || 700)/COLUMN)), key = `${usual}:${steps.join('')}`;
+  if(recent.has(key))return recent.get(key);
+  const sample = steps.slice(0, 50);
+  let columns = usual, lowest = Infinity;
+  for(let i=0;i<13;i++) {
+    const count = Math.round(usual*(1+Math.ceil(i/2)*(i%2 ? 1 : -1)*.02)), { empty, bent } = fill(sample, count, 4), score = empty/count*10+bent/(sample.length || 1)*30+i*.05;
+    if(score < lowest) { lowest = score; columns = count; }
+    if(!empty && bent < sample.length*.04)break;
+  }
+  const wall = { columns, tiles: coverHoles(fill(steps, columns, 32)) };
+  if(recent.size > 7)recent.delete(recent.keys().next().value);
+  recent.set(key, wall);
+  return wall;
+}
+module.exports = { packWall, wallRating, WIDTHS };

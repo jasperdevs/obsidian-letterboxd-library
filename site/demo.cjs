@@ -84,7 +84,7 @@ app.openFile = path => {
 async function start() {
   const library = await window.topFilms; // Loaded by docs/site.js.
   const { films, watchlist } = sampleLibrary(library.films);
-  const settings = { username: USERNAME, layout: 'grid', pageSize: 50, refreshBeforeCopy: false, privateDiary: true, notePath: 'Films/Letterboxd.md', diaryPath: 'Films/Letterboxd private diary.md' };
+  const settings = { username: USERNAME, layout: 'wall', pageSize: 50, refreshBeforeCopy: false, privateDiary: true, notePath: 'Films/Letterboxd.md', diaryPath: 'Films/Letterboxd private diary.md' };
   app.files.set(settings.notePath, '```letterboxd-library\n```\n');
   app.files.set(settings.diaryPath, DIARY);
   const plugin = new Demo({ settings, username: USERNAME, lastSync: new Date().toISOString(), films, watchlist: { username: USERNAME, films: watchlist }, besties: besties(library.films) });
