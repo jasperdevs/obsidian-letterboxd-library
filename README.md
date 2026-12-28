@@ -27,9 +27,20 @@ Works on desktop, iOS and Android with Obsidian 1.7.2+.
 Enter your Letterboxd username in the plugin settings, or import your Letterboxd export ZIP for full history, watched dates and reviews. `diary.csv` can also be imported on its own to add watched dates.<br>
 Open it from the film icon in the ribbon, or put a `letterboxd-library` code block in any note.
 
-Search understands phrases such as `4 stars 90s`, `unrated shorts`, `lynch under 2 hours`, `logged 2025` and `genre:horror`, and forgives small typos.
+Search understands phrases such as `4 stars 90s`, `unrated shorts`, `lynch under 2 hours`, `logged 2025`, `rewatched` and `genre:horror`, and forgives small typos.
 
 **Create note** on any film makes a full note for it, with the poster, your review and details such as director, cast and runtime as properties. Click a poster to find the button, use the note icon in the list view, or right-click any poster, including ones on your watchlist. The plugin never changes a note after making it, and finds it again even if you rename or move it.
+
+Put a `letterboxd-library` code block in any note for the full library, or add options to show one thing on its own:
+
+````md
+```letterboxd-library
+search: 4 stars or more 2025
+limit: 6
+```
+````
+
+`tab` is `library`, `watchlist` or `stats`, `search` takes anything the search box does, `limit` is how many films to show, and `layout` is `list` or `grid`. All are optional.
 
 **Private diary** (off by default) is for short dated entries under each film, all saved together in one note.
 

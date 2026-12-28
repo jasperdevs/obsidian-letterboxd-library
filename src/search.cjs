@@ -56,6 +56,7 @@ function parseSearch(query, { rating = film => film.rating, now = new Date() } =
   });
   take(/ (unrated|not rated|rated)(?= )/g, ([, word]) => word === 'rated' ? { label: 'rated', test: film => isRated(rating(film)) } : { label: 'unrated', test: film => !isRated(rating(film)) });
   take(/ (unreviewed|not reviewed|reviewed)(?= )/g, ([, word]) => word === 'reviewed' ? { label: 'reviewed', test: film => Boolean(film.reviews?.length) } : { label: 'no review', test: film => !film.reviews?.length });
+  take(/ (?:rewatched|rewatches)(?= )/g, () => ({ label: 'rewatched', test: film => film.watched?.length > 1 }));
   take(/ (?:shorts|short films)(?= )/g, () => ({ label: 'shorts', test: film => hasRuntime(film) && film.runtime <= 40 }));
   take(/ (?:movies|features|feature films)(?= )/g, () => ({ label: 'movies', test: film => hasRuntime(film) && film.runtime > 40 }));
   rest = rest.replace(/ directed by /g, ' ');

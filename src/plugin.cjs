@@ -493,9 +493,24 @@ function watchlistItems(rows) {
     .sort((a,b)=>codeOrder(b.row.loggedDate || '',a.row.loggedDate || '') || a.index-b.index)
     .map(({row},addedOrder)=>({title:row.title,year:row.year,path:row.path,addedOrder}));
 }
+// Options in a code block show one view on its own, such as "tab: stats" or "search: 4 stars 90s". An empty block is the whole library.
+function blockOptions(source) {
+  const options = {}, wrong = [];
+  for(const line of source.split('\n').map(line => line.trim()).filter(Boolean)) {
+    const [, name, value] = /^(\w+)\s*:\s*(.+)$/.exec(line) || [], key = name?.toLowerCase(), choice = value?.toLowerCase();
+    if(key === 'tab' && ['library','watchlist','stats'].includes(choice))options.tab = choice;
+    else if(key === 'layout' && ['list','grid'].includes(choice))options.layout = choice;
+    else if(key === 'limit' && /^[1-9]\d{0,3}$/.test(value))options.limit = Number(value);
+    else if(key === 'search')options.search = value;
+    else wrong.push(line);
+  }
+  return { options: Object.keys(options).length ? options : null, wrong };
+}
 class LibraryBlock extends MarkdownRenderChild {
-  constructor(el, plugin) {
+  constructor(el, plugin, source = '') {
     super(el);
+    const { options, wrong } = blockOptions(source);
+    this.embed = options; this.wrongOptions = wrong;
     this.plugin = plugin;
     this.page = 0;
     this.filter = 'all';
@@ -508,7 +523,9 @@ class LibraryBlock extends MarkdownRenderChild {
     this.diarySections = [];
     this.noteMarks = [];
     this.windows = new Set();
+    if(options) { this.tab = options.tab || 'library'; this.query = this.watchQuery = options.search || ''; }
   }
+  get layout() { return this.embed?.layout || this.plugin.settings.layout; }
   onload() {
     const root=this.containerEl;
     root.setAttribute('contenteditable','false');
@@ -582,6 +599,8 @@ class LibraryBlock extends MarkdownRenderChild {
     const p = this.plugin, root = this.containerEl;
     this.listObserver?.disconnect();
     root.empty(); root.addClass('letterboxd-library'); this.diarySections = []; this.noteMarks = [];
+    if(this.embed)root.addClass('lb-embed');
+    if(this.wrongOptions.length)root.createDiv({ cls: 'lb-status lb-error', text: `Not understood: ${this.wrongOptions.join(', ')}. You can use tab (library, watchlist, stats), search, limit and layout (list, grid).` });
     const films = p.activeFilms();
     const header = root.createDiv({ cls: 'lb-header' });
     const profile = header.createEl('a', { cls: 'lb-profile', href: p.settings.username ? `https://letterboxd.com/${p.settings.username}/` : 'https://letterboxd.com/', attr: { target: '_blank', rel: 'noopener noreferrer' } });
@@ -600,7 +619,7 @@ class LibraryBlock extends MarkdownRenderChild {
       return;
     }
     const tabs = [['library','Library'], ...OPTIONAL_TABS.filter(([,,setting]) => p.settings[setting])];
-    if(!tabs.some(([tab]) => tab === this.tab)) { this.tab = 'library'; this.page = 0; }
+    if(!this.embed && !tabs.some(([tab]) => tab === this.tab)) { this.tab = 'library'; this.page = 0; }
     const nav = root.createDiv({ cls: 'lb-nav', attr: { 'aria-label': 'Library views' } });
     nav.hidden = tabs.length === 1;
     for (const [tab,label] of tabs) {
@@ -629,13 +648,14 @@ class LibraryBlock extends MarkdownRenderChild {
   }
   // Shows what a search was understood as, and says so when nothing matched exactly.
   searchNote({ labels, close }) { return [close ? 'closest matches' : '', ...labels].filter(Boolean).map(label => ` · ${label}`).join(''); }
-  showInLibrary(query) { this.query=query; this.filter='all'; this.ratingFilter='all'; this.decade='all'; this.page=0; this.drawn=0; this.tab='library'; this.render(); this.focusLibrary(); }
+  // Returns false so a chart does not also redraw. A single view has no way back to itself, so it opens the full library instead.
+  showInLibrary(query) { if(this.embed) { this.plugin.showInLibrary(query); return false; } this.query=query; this.filter='all'; this.ratingFilter='all'; this.decade='all'; this.page=0; this.drawn=0; this.tab='library'; this.render(); this.focusLibrary(); return false; }
   // The chart that was clicked is gone, so keyboard users continue from the tab they were sent to.
   focusLibrary() { this.containerEl.querySelector('.lb-nav button')?.focus({ preventScroll: true }); }
   renderStats(root, summary, extra) {
     const panel = root.createDiv({ cls: 'lb-stats-grid' });
     const overview = panel.createEl('section', { cls: 'lb-overview' });
-    for(const [value,label] of [[summary.total,'Films'],[extra.thisYear,'Logged this year'],[extra.months.at(-1)[1],'Logged this month'],[extra.reviewed,'Reviewed']]) {
+    for(const [value,label] of [[summary.total,'Films'],[extra.thisYear,'Logged this year'],[extra.months.at(-1)[1],'Logged this month'],[extra.reviewed,'Reviewed'],...(extra.rewatched ? [[extra.rewatched,'Rewatched']] : [])]) {
       const item = overview.createDiv(); item.createSpan({ text: value.toLocaleString(), cls: 'lb-fact-value' }); item.createSpan({ text: label, cls: 'lb-stat-label' });
     }
     const chart = (title, subtitle, entries, format, color, onClick, short = String) => {
@@ -650,11 +670,11 @@ class LibraryBlock extends MarkdownRenderChild {
         const track = column.createDiv({ cls: 'lb-hist-track' });
         track.createDiv({ cls: 'lb-hist-bar' }).style.height = `${count/max*100}%`;
         column.createSpan({ text: short(key), cls: 'lb-hist-label' });
-        if(onClick)column.addEventListener('click', () => { onClick(key); this.page=0; this.drawn=0; this.tab = 'library'; this.render(); this.focusLibrary(); });
+        if(onClick)column.addEventListener('click', () => { if(onClick(key) === false)return; this.page=0; this.drawn=0; this.tab = 'library'; this.render(); this.focusLibrary(); });
       }
     };
-    chart('Ratings', `${summary.average === null ? '—' : summary.average.toFixed(2)} average · ${summary.rated} rated`, summary.ratings, key => `${key} stars`, 'lb-chart-green', key => { this.ratingFilter = `rating:${key}`; this.filter='all'; this.decade='all'; this.query=''; });
-    chart('Release decades', `${summary.oldest?.year ?? '—'}–${summary.newest?.year ?? '—'}`, summary.decades, key => `${key}s`, 'lb-chart-blue', key => { this.decade=String(key); this.filter='all'; this.ratingFilter='all'; this.query=''; });
+    chart('Ratings', `${summary.average === null ? '—' : summary.average.toFixed(2)} average · ${summary.rated} rated`, summary.ratings, key => `${key} stars`, 'lb-chart-green', key => { if(this.embed)return this.showInLibrary(`${key} stars`); this.ratingFilter = `rating:${key}`; this.filter='all'; this.decade='all'; this.query=''; });
+    chart('Release decades', `${summary.oldest?.year ?? '—'}–${summary.newest?.year ?? '—'}`, summary.decades, key => `${key}s`, 'lb-chart-blue', key => { if(this.embed)return this.showInLibrary(`${key}s`); this.decade=String(key); this.filter='all'; this.ratingFilter='all'; this.query=''; });
     renderGroups(panel, this, extra, summary.total, query => this.showInLibrary(query));
     const details = panel.createEl('section', { cls: 'lb-facts-panel' });
     details.createDiv({ text: 'Runtime', cls: 'lb-section-title' });
@@ -673,6 +693,7 @@ class LibraryBlock extends MarkdownRenderChild {
     };
     highlight(details,'Longest',summary.longest,`${summary.longest?.runtime} min`);
     highlight(details,'Shortest',summary.shortest,`${summary.shortest?.runtime} min`);
+    highlight(details,'Most watched',extra.mostWatched,`${extra.mostWatched?.watched.length} times`);
     const collection=panel.createEl('section',{cls:'lb-facts-panel'});
     collection.createDiv({text:`Collection · ${summary.total} films`,cls:'lb-section-title'});
     const split=collection.createDiv({cls:'lb-format-bar',attr:{'aria-label':`${summary.movies} movies, ${summary.shorts} shorts, ${summary.unknown} unclassified`}});
@@ -722,6 +743,7 @@ class LibraryBlock extends MarkdownRenderChild {
       const quickest=timed.reduce((top,f)=>!top || f.runtime<top.runtime ? f : top,null);
       highlight(section,'Best rated',best,best ? `${best.average.toFixed(2)} ★` : '');
       highlight(section,'Quickest',quickest,quickest ? `${quickest.runtime} min` : '');
+      if(this.embed)return;
       const pick=section.createEl('button',{cls:'mod-cta lb-pick-button',attr:{'aria-label':'Pick a random film from the watchlist'}});
       setIcon(pick.createSpan({cls:'lb-pick-icon'}),'shuffle');pick.createSpan({text:'Pick a movie'});
       pick.addEventListener('click',()=>{this.watchPick=watchlist[Math.floor(Math.random()*watchlist.length)].path;this.watchType='all';this.watchQuery='';this.tab='watchlist';this.page=0;this.render();});
@@ -761,7 +783,7 @@ class LibraryBlock extends MarkdownRenderChild {
     clear.addEventListener('click',()=>{this.filter='all';this.ratingFilter='all';this.decade='all';this.query='';this.sort='logged';this.direction='desc';this.page=0;this.render();});
     const resultCount=filters.createSpan({cls:'lb-result-count',attr:{role:'status','aria-live':'polite'}});
     this.layoutButtons(filters);
-    const grid = p.settings.layout === 'grid';
+    const grid = this.layout === 'grid';
     const heading = this.columnHeading(root);
     heading.hidden = grid;
     const list = root.createDiv({ cls: grid ? 'lb-grid' : 'lb-list' });
@@ -781,7 +803,7 @@ class LibraryBlock extends MarkdownRenderChild {
     const draw = keep => {
       list.empty(); this.diarySections = []; this.noteMarks = [];
       let note = '';
-      const filtered = filterFilms(films,{report:found=>{note=this.searchNote(found);},category:this.filter,query:this.query,ratingFilter:this.ratingFilter,decade:this.decade,sort:this.sort,direction:this.direction});
+      const found = filterFilms(films,{report:found=>{note=this.searchNote(found);},category:this.filter,query:this.query,ratingFilter:this.ratingFilter,decade:this.decade,sort:this.sort,direction:this.direction}), filtered = this.embed?.limit ? found.slice(0,this.embed.limit) : found;
       resultCount.textContent=`${filtered.length} ${filtered.length===1?'film':'films'}${note}`;
       if (!filtered.length) list.createDiv({ text: 'No films found.', cls: 'lb-empty' });
       const size=pageSize(p.settings.pageSize),pages=size ? Math.max(1,Math.ceil(filtered.length/size)) : 1;
@@ -870,7 +892,7 @@ class LibraryBlock extends MarkdownRenderChild {
     modal.titleEl.setText(LINE(film));
     const content = modal.contentEl.createDiv({ cls: 'letterboxd-library' });
     // The window keeps its own list of what to update, because redrawing the library behind it starts that list over.
-    const view = Object.assign(Object.create(this), { diarySections: [], noteMarks: [] });
+    const view = Object.assign(Object.create(this), { diarySections: [], noteMarks: [], browse: query => { modal.close(); this.showInLibrary(query); } });
     this.windows.add(view);
     modal.onClose = () => this.windows.delete(view);
     view.columnHeading(content);
@@ -900,7 +922,14 @@ class LibraryBlock extends MarkdownRenderChild {
     const dates = own && film.watched?.length && (open || this.sort === 'watched') ? `Watched ${film.watched.map(dayLabel).join(', ')}` : null;
     const details = [film.year, Number.isInteger(film.runtime) ? `${film.runtime} min` : null, dates].filter(value => value != null);
     if(details.length)caption.createDiv({ text: details.join(' · '), cls: 'lb-film-meta' });
-    if(open)for(const [label,names] of [['Directed by',film.directors],['',film.genres]])if(names?.length)caption.createDiv({ text: `${label} ${names.join(', ')}`.trim(), cls: 'lb-film-meta' });
+    if(open)for(const [label,field,names] of [['Directed by ','director',film.directors],['With ','actor',film.actors?.slice(0,4)],['','genre',film.genres]]) {
+      if(!names?.length)continue;
+      const line = caption.createDiv({ cls: 'lb-film-meta' });
+      names.forEach((name, i) => {
+        line.append(i ? ', ' : label);
+        line.createEl('button', { text: name, cls: 'lb-link', attr: { 'aria-label': `Show your films: ${name}` } }).addEventListener('click', () => this.browse(`${field}:"${name}"`));
+      });
+    }
     if(!open)renderNoteButton(info, this, film);
     if(own)row.createSpan({ text: film.rating == null ? '—' : `${film.rating} ★`, cls: 'lb-rating', attr: { 'aria-label': film.rating == null ? 'Not rated by you' : `Your rating: ${film.rating} out of 5` } });
     row.createSpan({ text: film.average == null ? '—' : film.average.toFixed(2), cls: 'lb-rating lb-community', attr: { 'aria-label': film.average == null ? 'Letterboxd average unavailable' : `Letterboxd average: ${film.average.toFixed(2)} out of 5` } });
@@ -955,7 +984,7 @@ class LibraryBlock extends MarkdownRenderChild {
     copy.disabled = Boolean(p.copying || (p.syncing && !p.refreshPromise));
     copy.addEventListener('click', () => p.copyWatchlist());
     this.layoutButtons(filters);
-    const grid = p.settings.layout === 'grid';
+    const grid = this.layout === 'grid';
     const pickArea = wrap.createDiv({ cls: 'lb-pick-area' });
     const heading = wrap.createDiv({ cls: 'lb-columns' });
     const count = heading.createSpan({ attr: { role: 'status', 'aria-live': 'polite' } });
@@ -991,7 +1020,7 @@ class LibraryBlock extends MarkdownRenderChild {
     drawPick();
     const draw = keep => {
       list.empty();
-      const filtered = current();
+      const found = current(), filtered = this.embed?.limit ? found.slice(0, this.embed.limit) : found;
       const size = pageSize(p.settings.pageSize), pages = size ? Math.max(1, Math.ceil(filtered.length/size)) : 1;
       this.page = Math.max(0, Math.min(this.page, pages-1));
       const start = size ? this.page*size : 0, visible = size ? filtered.slice(start, start+size) : filtered;
@@ -1091,7 +1120,7 @@ function isParked(doc, position) {
   const line = doc.lineAt(position);
   if(line.text.trim() || line.number < 3 || !BLOCK_END.test(doc.line(line.number-1).text))return false;
   let n = line.number-2;
-  while(n > 1 && !doc.line(n).text.trim())n--;
+  while(n > 1 && !/^\s*(`{3,}|~{3,})/.test(doc.line(n).text))n--;
   return BLOCK_START.test(doc.line(n).text);
 }
 module.exports = class LetterboxdLibrary extends Plugin {
@@ -1103,7 +1132,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
     if(!await this.app.vault.adapter?.exists(this.listHistoryPath))await this.backUpLists(this.data).catch(() => new Notice('Letterboxd list history could not be saved.'));
     this.addSettingTab(new LibrarySettings(this.app, this));
     this.registerView(LIBRARY_VIEW,leaf=>new LibraryView(leaf,this));
-    this.registerMarkdownCodeBlockProcessor('letterboxd-library', (_source,el,ctx) => ctx.addChild(new LibraryBlock(el,this)));
+    this.registerMarkdownCodeBlockProcessor('letterboxd-library', (source,el,ctx) => ctx.addChild(new LibraryBlock(el,this,source)));
     this.addCommand({ id: 'open-library', name: 'Open library', callback: () => this.openView() });
     this.addCommand({ id: 'open-library-note', name: 'Open library note', callback: () => this.openNote() });
     this.addCommand({ id: 'open-private-diary', name: 'Open private diary', checkCallback: checking => { if(!this.settings.privateDiary)return false; if(!checking)this.openDiary(); return true; } });
@@ -1396,6 +1425,11 @@ module.exports = class LetterboxdLibrary extends Plugin {
       await leaf.setViewState({type:LIBRARY_VIEW,active:true});
       await workspace.revealLeaf(leaf);
     } else await this.app.workspace.ensureSideLeaf(LIBRARY_VIEW,'right',{active:true,reveal:true});
+  }
+  // Opens the full library on a search.
+  async showInLibrary(query) {
+    await this.openView();
+    this.app.workspace.getLeavesOfType(LIBRARY_VIEW)[0]?.view.block?.showInLibrary(query);
   }
   async openNote() {
     const path = validNotePath(this.settings.notePath);
@@ -1720,4 +1754,4 @@ module.exports = class LetterboxdLibrary extends Plugin {
     finally { this.syncing = false; this.progress = ''; this.redraw(); }
   }
 };
-module.exports.core = { select, text, kind, parseList, parseRuntime, parseCsv, watchedFromZip, zipEntry, exportData, parseMetadata, smallPoster, stats, filterFilms, validUsername, filmUrl, releaseDate, releaseLabel, libraryCsv, parseRecentLogs, LibraryBlock, validNotePath, loggedLabel, validReviewUrl, mergeReviews, reviewHtmlText, LibraryView, parseDiary, changeDiary, searchFilms, insights, topNames, parseFavorites, parsePeople, combinations, parseDiaryCsv, filmNote, noteName, validFolder, isParked };
+module.exports.core = { select, text, kind, parseList, parseRuntime, parseCsv, watchedFromZip, zipEntry, exportData, parseMetadata, smallPoster, stats, filterFilms, validUsername, filmUrl, releaseDate, releaseLabel, libraryCsv, parseRecentLogs, LibraryBlock, validNotePath, loggedLabel, validReviewUrl, mergeReviews, reviewHtmlText, LibraryView, parseDiary, changeDiary, searchFilms, insights, topNames, parseFavorites, parsePeople, combinations, parseDiaryCsv, blockOptions, filmNote, noteName, validFolder, isParked };

@@ -11,13 +11,14 @@ function insights(films, now = new Date()) {
     months.push([`${month.getFullYear()}-${String(month.getMonth()+1).padStart(2, '0')}`, 0]);
   }
   const byMonth = new Map(months.map(entry => [entry[0], entry])), decades = new Map();
-  let thisYear = 0, reviewed = 0, words = 0, longest = null, longestWords = 0;
+  let thisYear = 0, reviewed = 0, words = 0, longest = null, longestWords = 0, rewatched = 0, mostWatched = null;
   for(const film of films) {
     const date = String(film.loggedDate || '');
     if(date.startsWith(String(now.getFullYear())))thisYear++;
     const month = byMonth.get(date.slice(0, 7));
     if(month)month[1]++;
     if(film.reviews?.length)reviewed++;
+    if(film.watched?.length > 1) { rewatched++; if(film.watched.length > (mostWatched?.watched.length || 0))mostWatched = film; }
     for(const review of film.reviews || []) {
       const count = review.text.split(/\s+/).filter(Boolean).length;
       words += count;
@@ -39,7 +40,7 @@ function insights(films, now = new Date()) {
     groups[key] = [...names].map(([name, own]) => { const rated = own.filter(isRated); return { name, count: own.length, rated: rated.length, average: rated.length ? mean(rated) : null }; });
   }
   const best = [...decades].filter(([, own]) => own.length >= MIN_RATED).map(([decade, own]) => ({ decade, average: mean(own), count: own.length })).sort((a, b) => b.average-a.average)[0] || null;
-  return { months, thisYear, reviewed, words, longest, longestWords, bestDecade: best, groups, detailed: films.filter(film => film.directors).length };
+  return { months, thisYear, reviewed, words, longest, longestWords, rewatched, mostWatched, bestDecade: best, groups, detailed: films.filter(film => film.directors).length };
 }
 function topNames(entries, order) {
   const list = order === 'rating' ? entries.filter(entry => entry.rated >= MIN_RATED) : entries.filter(entry => entry.count > 1);

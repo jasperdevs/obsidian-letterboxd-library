@@ -110,6 +110,9 @@
 .letterboxd-library .lb-diary-editor textarea { display:block; width:100%; min-height:88px; resize:vertical; font-family:inherit; font-size:var(--font-ui-small); line-height:1.6; }
 .letterboxd-library .lb-diary-actions { margin-top:8px; }
 .letterboxd-library .lb-diary-actions input { margin-right:auto; }
+.letterboxd-library.lb-embed > :is(.lb-header, .lb-nav, .lb-tools, .lb-filters, .lb-updated), .letterboxd-library.lb-embed > .lb-watchlist > :is(.lb-tools, .lb-filters) { display:none; }
+.letterboxd-library .lb-film-meta button.lb-link { display:inline; width:auto; height:auto; min-height:0; padding:0; border:0; background:transparent; box-shadow:none; color:inherit; font:inherit; white-space:normal; cursor:pointer; }
+.letterboxd-library .lb-film-meta button.lb-link:hover, .letterboxd-library .lb-film-meta button.lb-link:focus-visible { color:var(--text-accent); text-decoration:underline; }
 .letterboxd-library .lb-note { grid-column:1 / -1; display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin:4px 0 4px 42px; }
 .letterboxd-library .lb-note-button { display:inline-flex; align-items:center; gap:6px; }
 .letterboxd-library .lb-note-button-icon { display:inline-flex; }

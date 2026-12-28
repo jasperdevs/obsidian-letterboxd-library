@@ -118,9 +118,9 @@ function harness({mobile=false}={}) {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8'), sandbox);
   const plugin = new sandbox.module.exports();
   app.workspace.ensureSideLeaf=async(type,side,options)=>{app.sideRequest={type,side,options};app.libraryView=plugin.viewFactory({});await app.libraryView.onOpen();return app.libraryView;};
-  function render() {
+  function render(source = '') {
     const root = document.createElement('div'); document.body.append(root);
-    plugin.processor('', root, { addChild: child => { child.onload(); } }); return root;
+    plugin.processor(source, root, { addChild: child => { child.onload(); } }); return root;
   }
   return { plugin, core: sandbox.module.exports.core, document, dom, notices, copies, requests, routes, files, menus, app, render };
 }
@@ -295,6 +295,7 @@ test('opening a note that starts with the library moves the cursor out of the bl
   const doc=text=>{const lines=text.split('\n');return {line:n=>({text:lines[n-1],number:n}),lineAt:n=>({text:lines[n],number:n+1})};},parked=(text,line)=>h.plugin.scrollHandler({state:{doc:doc(text)}},{head:line});
   assert.equal(parked('```letterboxd-library\n```\n',2),true,'the note is not scrolled to the cursor parked below the list');
   assert.equal(parked('Intro\n```letterboxd-library\n\n```\n\nMine',4),true);
+  assert.equal(parked('```letterboxd-library\ntab: stats\n```\n',3),true);assert.equal(parked('```letterboxd-library\n```\n```js\nx\n```\n',5),false);
   assert.equal(parked('```letterboxd-library\n```\nMine',2),false,'text of your own scrolls as usual');assert.equal(parked('```js\n```\n',2),false);assert.equal(parked('\n',0),false);
   const wait=ms=>new Promise(done=>setTimeout(done,ms)),pane=()=>{const el=h.document.createElement('div');el.scrollTop=4000;return {view:{file:{path:'Letterboxd.md'},editor:{cm:{scrollDOM:el,state:{doc:{...doc('```letterboxd-library\n```\n'),length:30},selection:{main:{head:2}}}}}}};};
   const opened=pane(),touched=pane(),top=leaf=>leaf.view.editor.cm.scrollDOM.scrollTop;h.app.workspace.getLeavesOfType=()=>[opened,touched];
@@ -556,6 +557,25 @@ test('film notes work from the grid, its film window and the watchlist, and neve
   assert.deepEqual(h.menus.at(-1).items.map(item=>item.title),['Create note','Open on Letterboxd']);h.menus.at(-1).items[0].action();await settle();
   assert.equal(h.app.openedFile,'Later - Part 1-2 (2027).md');assert.match(h.files.get('Later - Part 1-2 (2027).md'),/\nrating:\n[\s\S]*## Notes\n\n$/);
   h.app.vault.create=async()=>{throw new Error('disk full');};assert.equal(await h.plugin.openFilmNote({title:'Broken',year:2000,path:'/film/broken/'}),false);assert.match(h.notices.at(-1),/Could not open a note for Broken/);
+});
+test('a code block can show one view, search or number of films, and says what it does not understand',async()=>{
+  const h=await loaded(),titles=root=>[...root.querySelectorAll('.lb-film-title')].map(el=>el.textContent);
+  assert.deepEqual(titles(h.render('search: 4 stars or more\nlimit: 1')),['Alpha']);assert.deepEqual(titles(h.render('search: beta')),['Beta']);
+  assert.equal(h.render('layout: grid').querySelectorAll('.lb-card').length,3);
+  await h.plugin.saveSettings({showStats:false});const stats=h.render('Tab: Stats');assert.ok(stats.querySelector('.lb-stats-grid'),'works with the tab turned off');assert.ok(stats.classList.contains('lb-embed'));
+  const wrong=h.render('tab: nope\nlimit: 0');assert.match(wrong.textContent,/Not understood: tab: nope, limit: 0/);assert.equal(wrong.classList.contains('lb-embed'),false);
+  assert.equal(h.render().classList.contains('lb-embed'),false);
+  let sent;h.plugin.showInLibrary=query=>{sent=query;};[...stats.querySelectorAll('.lb-chart-green .lb-hist-column')].at(-1).click();
+  assert.equal(sent,'5 stars');assert.ok(stats.querySelector('.lb-stats-grid'),'the note keeps showing its stats');
+});
+test('names in the film window show your films with them, and rewatches are counted and searchable',async()=>{
+  const h=await loaded();const [a,b]=['Alpha','Beta'].map(title=>h.plugin.data.films.find(f=>f.title===title));
+  Object.assign(a,{directors:['Ann Lee'],actors:['A','B','C','D','E'],genres:['Drama'],watched:['2026-01-02','2025-01-02','2024-01-01']});b.directors=['Someone'];
+  h.plugin.data.films=[...h.plugin.data.films];const root=h.render();
+  rowOf(root,'Alpha').querySelector('button.lb-film-title').click();const content=h.app.modal.contentEl;assert.match(content.textContent,/Directed by Ann LeeWith A, B, C, DDrama/);
+  buttonOf(content,'Ann Lee').click();assert.equal(h.app.modal.closed,true);assert.equal(root.querySelector('input[type=search]').value,'director:"Ann Lee"');assert.equal(root.querySelectorAll('.lb-film').length,1);
+  buttonOf(root,'Stats').click();assert.match(root.querySelector('.lb-overview').textContent,/1Rewatched/);assert.match(root.textContent,/Most watchedAlpha3 times/);
+  assert.deepEqual(h.core.searchFilms(h.plugin.data.films,'rewatched').films.map(f=>f.title),['Alpha']);
 });
 test('film note names and folders are safe on every device',()=>{
   const {core}=harness();

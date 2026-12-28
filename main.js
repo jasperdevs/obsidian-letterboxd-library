@@ -762,6 +762,7 @@ var require_search = __commonJS({
       });
       take(/ (unrated|not rated|rated)(?= )/g, ([, word]) => word === "rated" ? { label: "rated", test: (film) => isRated(rating(film)) } : { label: "unrated", test: (film) => !isRated(rating(film)) });
       take(/ (unreviewed|not reviewed|reviewed)(?= )/g, ([, word]) => word === "reviewed" ? { label: "reviewed", test: (film) => Boolean(film.reviews?.length) } : { label: "no review", test: (film) => !film.reviews?.length });
+      take(/ (?:rewatched|rewatches)(?= )/g, () => ({ label: "rewatched", test: (film) => film.watched?.length > 1 }));
       take(/ (?:shorts|short films)(?= )/g, () => ({ label: "shorts", test: (film) => hasRuntime(film) && film.runtime <= 40 }));
       take(/ (?:movies|features|feature films)(?= )/g, () => ({ label: "movies", test: (film) => hasRuntime(film) && film.runtime > 40 }));
       rest = rest.replace(/ directed by /g, " ");
@@ -831,13 +832,17 @@ var require_insights = __commonJS({
         months.push([`${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, "0")}`, 0]);
       }
       const byMonth = new Map(months.map((entry) => [entry[0], entry])), decades = /* @__PURE__ */ new Map();
-      let thisYear = 0, reviewed = 0, words = 0, longest = null, longestWords = 0;
+      let thisYear = 0, reviewed = 0, words = 0, longest = null, longestWords = 0, rewatched = 0, mostWatched = null;
       for (const film of films) {
         const date = String(film.loggedDate || "");
         if (date.startsWith(String(now.getFullYear()))) thisYear++;
         const month = byMonth.get(date.slice(0, 7));
         if (month) month[1]++;
         if (film.reviews?.length) reviewed++;
+        if (film.watched?.length > 1) {
+          rewatched++;
+          if (film.watched.length > (mostWatched?.watched.length || 0)) mostWatched = film;
+        }
         for (const review of film.reviews || []) {
           const count = review.text.split(/\s+/).filter(Boolean).length;
           words += count;
@@ -865,7 +870,7 @@ var require_insights = __commonJS({
         });
       }
       const best = [...decades].filter(([, own]) => own.length >= MIN_RATED).map(([decade, own]) => ({ decade, average: mean(own), count: own.length })).sort((a, b) => b.average - a.average)[0] || null;
-      return { months, thisYear, reviewed, words, longest, longestWords, bestDecade: best, groups, detailed: films.filter((film) => film.directors).length };
+      return { months, thisYear, reviewed, words, longest, longestWords, rewatched, mostWatched, bestDecade: best, groups, detailed: films.filter((film) => film.directors).length };
     }
     function topNames2(entries, order) {
       const list = order === "rating" ? entries.filter((entry) => entry.rated >= MIN_RATED) : entries.filter((entry) => entry.count > 1);
@@ -1633,9 +1638,24 @@ function exportData(bytes) {
 function watchlistItems(rows) {
   return rows.map((row, index) => ({ row, index })).sort((a, b) => codeOrder(b.row.loggedDate || "", a.row.loggedDate || "") || a.index - b.index).map(({ row }, addedOrder) => ({ title: row.title, year: row.year, path: row.path, addedOrder }));
 }
+function blockOptions(source) {
+  const options = {}, wrong = [];
+  for (const line of source.split("\n").map((line2) => line2.trim()).filter(Boolean)) {
+    const [, name, value] = /^(\w+)\s*:\s*(.+)$/.exec(line) || [], key = name?.toLowerCase(), choice = value?.toLowerCase();
+    if (key === "tab" && ["library", "watchlist", "stats"].includes(choice)) options.tab = choice;
+    else if (key === "layout" && ["list", "grid"].includes(choice)) options.layout = choice;
+    else if (key === "limit" && /^[1-9]\d{0,3}$/.test(value)) options.limit = Number(value);
+    else if (key === "search") options.search = value;
+    else wrong.push(line);
+  }
+  return { options: Object.keys(options).length ? options : null, wrong };
+}
 var LibraryBlock = class extends MarkdownRenderChild {
-  constructor(el, plugin) {
+  constructor(el, plugin, source = "") {
     super(el);
+    const { options, wrong } = blockOptions(source);
+    this.embed = options;
+    this.wrongOptions = wrong;
     this.plugin = plugin;
     this.page = 0;
     this.filter = "all";
@@ -1648,6 +1668,13 @@ var LibraryBlock = class extends MarkdownRenderChild {
     this.diarySections = [];
     this.noteMarks = [];
     this.windows = /* @__PURE__ */ new Set();
+    if (options) {
+      this.tab = options.tab || "library";
+      this.query = this.watchQuery = options.search || "";
+    }
+  }
+  get layout() {
+    return this.embed?.layout || this.plugin.settings.layout;
   }
   onload() {
     const root = this.containerEl;
@@ -1747,6 +1774,8 @@ var LibraryBlock = class extends MarkdownRenderChild {
     root.addClass("letterboxd-library");
     this.diarySections = [];
     this.noteMarks = [];
+    if (this.embed) root.addClass("lb-embed");
+    if (this.wrongOptions.length) root.createDiv({ cls: "lb-status lb-error", text: `Not understood: ${this.wrongOptions.join(", ")}. You can use tab (library, watchlist, stats), search, limit and layout (list, grid).` });
     const films = p.activeFilms();
     const header = root.createDiv({ cls: "lb-header" });
     const profile = header.createEl("a", { cls: "lb-profile", href: p.settings.username ? `https://letterboxd.com/${p.settings.username}/` : "https://letterboxd.com/", attr: { target: "_blank", rel: "noopener noreferrer" } });
@@ -1765,7 +1794,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
       return;
     }
     const tabs = [["library", "Library"], ...OPTIONAL_TABS.filter(([, , setting]) => p.settings[setting])];
-    if (!tabs.some(([tab]) => tab === this.tab)) {
+    if (!this.embed && !tabs.some(([tab]) => tab === this.tab)) {
       this.tab = "library";
       this.page = 0;
     }
@@ -1808,7 +1837,12 @@ var LibraryBlock = class extends MarkdownRenderChild {
   searchNote({ labels, close }) {
     return [close ? "closest matches" : "", ...labels].filter(Boolean).map((label) => ` \xB7 ${label}`).join("");
   }
+  // Returns false so a chart does not also redraw. A single view has no way back to itself, so it opens the full library instead.
   showInLibrary(query) {
+    if (this.embed) {
+      this.plugin.showInLibrary(query);
+      return false;
+    }
     this.query = query;
     this.filter = "all";
     this.ratingFilter = "all";
@@ -1818,6 +1852,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
     this.tab = "library";
     this.render();
     this.focusLibrary();
+    return false;
   }
   // The chart that was clicked is gone, so keyboard users continue from the tab they were sent to.
   focusLibrary() {
@@ -1826,7 +1861,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
   renderStats(root, summary, extra) {
     const panel = root.createDiv({ cls: "lb-stats-grid" });
     const overview = panel.createEl("section", { cls: "lb-overview" });
-    for (const [value, label] of [[summary.total, "Films"], [extra.thisYear, "Logged this year"], [extra.months.at(-1)[1], "Logged this month"], [extra.reviewed, "Reviewed"]]) {
+    for (const [value, label] of [[summary.total, "Films"], [extra.thisYear, "Logged this year"], [extra.months.at(-1)[1], "Logged this month"], [extra.reviewed, "Reviewed"], ...extra.rewatched ? [[extra.rewatched, "Rewatched"]] : []]) {
       const item = overview.createDiv();
       item.createSpan({ text: value.toLocaleString(), cls: "lb-fact-value" });
       item.createSpan({ text: label, cls: "lb-stat-label" });
@@ -1844,7 +1879,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
         track.createDiv({ cls: "lb-hist-bar" }).style.height = `${count / max2 * 100}%`;
         column.createSpan({ text: short(key), cls: "lb-hist-label" });
         if (onClick) column.addEventListener("click", () => {
-          onClick(key);
+          if (onClick(key) === false) return;
           this.page = 0;
           this.drawn = 0;
           this.tab = "library";
@@ -1854,12 +1889,14 @@ var LibraryBlock = class extends MarkdownRenderChild {
       }
     };
     chart("Ratings", `${summary.average === null ? "\u2014" : summary.average.toFixed(2)} average \xB7 ${summary.rated} rated`, summary.ratings, (key) => `${key} stars`, "lb-chart-green", (key) => {
+      if (this.embed) return this.showInLibrary(`${key} stars`);
       this.ratingFilter = `rating:${key}`;
       this.filter = "all";
       this.decade = "all";
       this.query = "";
     });
     chart("Release decades", `${summary.oldest?.year ?? "\u2014"}\u2013${summary.newest?.year ?? "\u2014"}`, summary.decades, (key) => `${key}s`, "lb-chart-blue", (key) => {
+      if (this.embed) return this.showInLibrary(`${key}s`);
       this.decade = String(key);
       this.filter = "all";
       this.ratingFilter = "all";
@@ -1886,6 +1923,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
     };
     highlight(details, "Longest", summary.longest, `${summary.longest?.runtime} min`);
     highlight(details, "Shortest", summary.shortest, `${summary.shortest?.runtime} min`);
+    highlight(details, "Most watched", extra.mostWatched, `${extra.mostWatched?.watched.length} times`);
     const collection = panel.createEl("section", { cls: "lb-facts-panel" });
     collection.createDiv({ text: `Collection \xB7 ${summary.total} films`, cls: "lb-section-title" });
     const split = collection.createDiv({ cls: "lb-format-bar", attr: { "aria-label": `${summary.movies} movies, ${summary.shorts} shorts, ${summary.unknown} unclassified` } });
@@ -1947,6 +1985,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
       const quickest = timed.reduce((top, f) => !top || f.runtime < top.runtime ? f : top, null);
       highlight(section, "Best rated", best, best ? `${best.average.toFixed(2)} \u2605` : "");
       highlight(section, "Quickest", quickest, quickest ? `${quickest.runtime} min` : "");
+      if (this.embed) return;
       const pick = section.createEl("button", { cls: "mod-cta lb-pick-button", attr: { "aria-label": "Pick a random film from the watchlist" } });
       setIcon(pick.createSpan({ cls: "lb-pick-icon" }), "shuffle");
       pick.createSpan({ text: "Pick a movie" });
@@ -2003,7 +2042,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
     });
     const resultCount = filters.createSpan({ cls: "lb-result-count", attr: { role: "status", "aria-live": "polite" } });
     this.layoutButtons(filters);
-    const grid = p.settings.layout === "grid";
+    const grid = this.layout === "grid";
     const heading = this.columnHeading(root);
     heading.hidden = grid;
     const list = root.createDiv({ cls: grid ? "lb-grid" : "lb-list" });
@@ -2025,9 +2064,9 @@ var LibraryBlock = class extends MarkdownRenderChild {
       this.diarySections = [];
       this.noteMarks = [];
       let note = "";
-      const filtered = filterFilms(films, { report: (found) => {
-        note = this.searchNote(found);
-      }, category: this.filter, query: this.query, ratingFilter: this.ratingFilter, decade: this.decade, sort: this.sort, direction: this.direction });
+      const found = filterFilms(films, { report: (found2) => {
+        note = this.searchNote(found2);
+      }, category: this.filter, query: this.query, ratingFilter: this.ratingFilter, decade: this.decade, sort: this.sort, direction: this.direction }), filtered = this.embed?.limit ? found.slice(0, this.embed.limit) : found;
       resultCount.textContent = `${filtered.length} ${filtered.length === 1 ? "film" : "films"}${note}`;
       if (!filtered.length) list.createDiv({ text: "No films found.", cls: "lb-empty" });
       const size = pageSize(p.settings.pageSize), pages = size ? Math.max(1, Math.ceil(filtered.length / size)) : 1;
@@ -2149,7 +2188,10 @@ var LibraryBlock = class extends MarkdownRenderChild {
     const modal = new Modal(this.plugin.app);
     modal.titleEl.setText(LINE(film));
     const content = modal.contentEl.createDiv({ cls: "letterboxd-library" });
-    const view = Object.assign(Object.create(this), { diarySections: [], noteMarks: [] });
+    const view = Object.assign(Object.create(this), { diarySections: [], noteMarks: [], browse: (query) => {
+      modal.close();
+      this.showInLibrary(query);
+    } });
     this.windows.add(view);
     modal.onClose = () => this.windows.delete(view);
     view.columnHeading(content);
@@ -2180,8 +2222,13 @@ var LibraryBlock = class extends MarkdownRenderChild {
     const dates = own && film.watched?.length && (open || this.sort === "watched") ? `Watched ${film.watched.map(dayLabel).join(", ")}` : null;
     const details = [film.year, Number.isInteger(film.runtime) ? `${film.runtime} min` : null, dates].filter((value) => value != null);
     if (details.length) caption.createDiv({ text: details.join(" \xB7 "), cls: "lb-film-meta" });
-    if (open) {
-      for (const [label, names] of [["Directed by", film.directors], ["", film.genres]]) if (names?.length) caption.createDiv({ text: `${label} ${names.join(", ")}`.trim(), cls: "lb-film-meta" });
+    if (open) for (const [label, field, names] of [["Directed by ", "director", film.directors], ["With ", "actor", film.actors?.slice(0, 4)], ["", "genre", film.genres]]) {
+      if (!names?.length) continue;
+      const line = caption.createDiv({ cls: "lb-film-meta" });
+      names.forEach((name, i) => {
+        line.append(i ? ", " : label);
+        line.createEl("button", { text: name, cls: "lb-link", attr: { "aria-label": `Show your films: ${name}` } }).addEventListener("click", () => this.browse(`${field}:"${name}"`));
+      });
     }
     if (!open) renderNoteButton(info, this, film);
     if (own) row.createSpan({ text: film.rating == null ? "\u2014" : `${film.rating} \u2605`, cls: "lb-rating", attr: { "aria-label": film.rating == null ? "Not rated by you" : `Your rating: ${film.rating} out of 5` } });
@@ -2239,7 +2286,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
     copy.disabled = Boolean(p.copying || p.syncing && !p.refreshPromise);
     copy.addEventListener("click", () => p.copyWatchlist());
     this.layoutButtons(filters);
-    const grid = p.settings.layout === "grid";
+    const grid = this.layout === "grid";
     const pickArea = wrap.createDiv({ cls: "lb-pick-area" });
     const heading = wrap.createDiv({ cls: "lb-columns" });
     const count = heading.createSpan({ attr: { role: "status", "aria-live": "polite" } });
@@ -2283,7 +2330,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
     drawPick();
     const draw = (keep) => {
       list.empty();
-      const filtered = current();
+      const found = current(), filtered = this.embed?.limit ? found.slice(0, this.embed.limit) : found;
       const size = pageSize(p.settings.pageSize), pages = size ? Math.max(1, Math.ceil(filtered.length / size)) : 1;
       this.page = Math.max(0, Math.min(this.page, pages - 1));
       const start = size ? this.page * size : 0, visible = size ? filtered.slice(start, start + size) : filtered;
@@ -2448,7 +2495,7 @@ function isParked(doc, position) {
   const line = doc.lineAt(position);
   if (line.text.trim() || line.number < 3 || !BLOCK_END.test(doc.line(line.number - 1).text)) return false;
   let n = line.number - 2;
-  while (n > 1 && !doc.line(n).text.trim()) n--;
+  while (n > 1 && !/^\s*(`{3,}|~{3,})/.test(doc.line(n).text)) n--;
   return BLOCK_START.test(doc.line(n).text);
 }
 module.exports = class LetterboxdLibrary extends Plugin {
@@ -2471,7 +2518,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
     if (!await this.app.vault.adapter?.exists(this.listHistoryPath)) await this.backUpLists(this.data).catch(() => new Notice("Letterboxd list history could not be saved."));
     this.addSettingTab(new LibrarySettings(this.app, this));
     this.registerView(LIBRARY_VIEW, (leaf) => new LibraryView(leaf, this));
-    this.registerMarkdownCodeBlockProcessor("letterboxd-library", (_source, el, ctx) => ctx.addChild(new LibraryBlock(el, this)));
+    this.registerMarkdownCodeBlockProcessor("letterboxd-library", (source, el, ctx) => ctx.addChild(new LibraryBlock(el, this, source)));
     this.addCommand({ id: "open-library", name: "Open library", callback: () => this.openView() });
     this.addCommand({ id: "open-library-note", name: "Open library note", callback: () => this.openNote() });
     this.addCommand({ id: "open-private-diary", name: "Open private diary", checkCallback: (checking) => {
@@ -2847,6 +2894,11 @@ module.exports = class LetterboxdLibrary extends Plugin {
       await leaf.setViewState({ type: LIBRARY_VIEW, active: true });
       await workspace.revealLeaf(leaf);
     } else await this.app.workspace.ensureSideLeaf(LIBRARY_VIEW, "right", { active: true, reveal: true });
+  }
+  // Opens the full library on a search.
+  async showInLibrary(query) {
+    await this.openView();
+    this.app.workspace.getLeavesOfType(LIBRARY_VIEW)[0]?.view.block?.showInLibrary(query);
   }
   async openNote() {
     const path = validNotePath(this.settings.notePath);
@@ -3254,4 +3306,4 @@ module.exports = class LetterboxdLibrary extends Plugin {
     }
   }
 };
-module.exports.core = { select, text, kind, parseList, parseRuntime, parseCsv, watchedFromZip, zipEntry, exportData, parseMetadata, smallPoster, stats, filterFilms, validUsername, filmUrl, releaseDate, releaseLabel, libraryCsv, parseRecentLogs, LibraryBlock, validNotePath, loggedLabel, validReviewUrl, mergeReviews, reviewHtmlText, LibraryView, parseDiary, changeDiary, searchFilms, insights, topNames, parseFavorites, parsePeople, combinations, parseDiaryCsv, filmNote, noteName, validFolder, isParked };
+module.exports.core = { select, text, kind, parseList, parseRuntime, parseCsv, watchedFromZip, zipEntry, exportData, parseMetadata, smallPoster, stats, filterFilms, validUsername, filmUrl, releaseDate, releaseLabel, libraryCsv, parseRecentLogs, LibraryBlock, validNotePath, loggedLabel, validReviewUrl, mergeReviews, reviewHtmlText, LibraryView, parseDiary, changeDiary, searchFilms, insights, topNames, parseFavorites, parsePeople, combinations, parseDiaryCsv, blockOptions, filmNote, noteName, validFolder, isParked };
