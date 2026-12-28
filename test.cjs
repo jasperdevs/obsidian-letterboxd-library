@@ -245,6 +245,10 @@ test('insights count activity, reviews and the names you watch most',()=>{
 test('besties look up every combination of favorites, all four first',()=>{
  const groups=combinations([1,2,3,4]);assert.equal(groups.length,11);assert.equal(groups[0].length,4);assert.equal(groups.at(-1).length,2);assert.equal(combinations([]).length,0);
 });
+test('diary headings with and without the old empty year belong to the same film', () => {
+  const { films } = sandbox.module.exports.core.parseDiary('## [Solo (null)](https://letterboxd.com/film/solo/)\n\n#### 2026-01-01\n\nOne\n\n## [Solo ()](https://letterboxd.com/film/solo/)\n\n#### 2026-01-02\n\nTwo\n');
+  assert.equal(films.length, 1); assert.equal(films[0].entries.length, 2);
+});
 test('every half star has its own poster size on the wall, and no spot is left empty', () => {
   const { packWall, wallRating, WIDTHS } = require('./src/wall.cjs');
   // Your ratings decide, even when only one film is rated. The average is for libraries without any.

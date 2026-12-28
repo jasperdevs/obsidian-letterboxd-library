@@ -698,6 +698,18 @@ test('a request to slow down stops details until a later refresh',async()=>{
   for(const [slug] of films)h.routes.set(`https://letterboxd.com/film/${slug}/`,metadata(90));
   h.plugin.quietUntil=0;assert.equal(await h.plugin.refresh(),true);assert.ok(h.plugin.activeFilms().every(film=>film.runtime===90));
 });
+test('one film page that is out of order does not stop the details of the others',async()=>{
+  const h=await loaded(),films=many(0,40);h.routes.set(LIST_URL,{status:200,text:list(films,40)});
+  for(const [slug] of films)h.routes.set(`https://letterboxd.com/film/${slug}/`,metadata(90));
+  h.routes.set('https://letterboxd.com/film/film-3/',{status:503,text:''});
+  assert.equal(await h.plugin.refresh(),true);assert.equal(h.plugin.activeFilms().filter(film=>film.runtime===90).length,39);
+});
+test('a username changed during a refresh never gets the films of the previous one',async()=>{
+  const h=await loaded(),before=JSON.stringify(h.plugin.saved.films),answer=h.routes.get(LIST_URL);
+  h.routes.set(LIST_URL,async()=>{await h.plugin.saveSettings({username:'reader_two'});return {...answer,text:list([['alpha','Alpha',2020,1]],1)};});
+  assert.equal(await h.plugin.refresh(),false);assert.match(h.notices.at(-1),/username changed/);
+  assert.equal(h.plugin.settings.username,'reader_two');assert.equal(h.plugin.saved.username,'reader_one');assert.equal(JSON.stringify(h.plugin.saved.films),before);
+});
 test('when one page of the list fails, the pages that loaded are not asked for again',async()=>{
   const h=await loaded(),films=many(0,10);let failed=false;
   for(const [slug] of films)h.routes.set(`https://letterboxd.com/film/${slug}/`,metadata(90));

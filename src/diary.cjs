@@ -27,8 +27,9 @@ function parseDiary(markdown) {
     const heading = FILM.exec(line), dated = film && ENTRY.exec(line);
     if(heading) {
       const [, title, , url] = heading, year = yearText({ year: heading[2] });
-      film = known.get(line);
-      if(!film) { films.push(film = { title, year, url, entries: [] }); known.set(line, film); }
+      const key = JSON.stringify([title, year, url]);
+      film = known.get(key);
+      if(!film) { films.push(film = { title, year, url, entries: [] }); known.set(key, film); }
       entry = null;
     } else if(dated)film.entries.push(entry = { date: dated[1], lines: [] });
     else if(!film)intro.push(line);

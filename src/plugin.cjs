@@ -635,7 +635,7 @@ class LibraryBlock extends MarkdownRenderChild {
   }
   // Places the wall again for a new width, and keeps the film at the top of the window where it is.
   repack(list, draw, width) {
-    const box = el => el.getBoundingClientRect(), { page, above, width: before } = sameWidth(this.scrolled?.width, width) ? this.scrolled : {}, drawn = this.drawn;
+    const box = el => el.getBoundingClientRect(), { page, above, width: before } = sameWidth(this.scrolled?.width, width) && this.scrolled.doc === list.ownerDocument ? this.scrolled : {}, drawn = this.drawn;
     // The posters have already grown or shrunk with the wall, so what was at the top is now this far down.
     const down = above*list.clientWidth/before, first = above > 0 ? [...list.children].findIndex(card => box(card).bottom-box(list).top > down) : -1;
     this.keepNearby();
@@ -660,7 +660,7 @@ class LibraryBlock extends MarkdownRenderChild {
       const listening = new AbortController();
       list.ownerDocument.addEventListener('scroll', ({ target }) => {
         const page = target.scrollingElement || target;
-        if(page.contains(list) && sameWidth(list.clientWidth, width))this.scrolled = { page, width: list.clientWidth, above: Math.max(0, page.getBoundingClientRect().top)-list.getBoundingClientRect().top };
+        if(page.contains(list) && sameWidth(list.clientWidth, width))this.scrolled = { page, doc: list.ownerDocument, width: list.clientWidth, above: Math.max(0, page.getBoundingClientRect().top)-list.getBoundingClientRect().top };
       }, { signal: listening.signal, capture: true, passive: true });
       this.wallObserver = { disconnect: () => { resized.disconnect(); listening.abort(); } };
     }
@@ -1755,10 +1755,10 @@ module.exports = class LetterboxdLibrary extends Plugin {
     for(const film of saved)if(!logged.has(film.path) && !replaced.has(film))logged.set(film.path, { ...film });
     return logged;
   }
-  // When Letterboxd asks for fewer requests, details and posters wait for a later refresh.
+  // When Letterboxd asks for fewer requests, details and posters wait for a later refresh. A single page that is out of order does not count.
   heedLimit({ status, headers = {} }) {
-    if(status !== 429 && status !== 503)return;
-    const seconds = Number(headers['retry-after'] ?? headers['Retry-After']);
+    const wait = headers['retry-after'] ?? headers['Retry-After'], seconds = Number(wait);
+    if(status !== 429 && !(status === 503 && wait))return;
     this.quietUntil = Date.now()+1000*Math.min(3600, seconds > 0 ? seconds : 60);
   }
   async metadata(film) {
@@ -1818,7 +1818,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
   // Saves and shows the details loaded so far. The lists themselves are the same, so their history stays as it is.
   saveDetails(films, watchlist) {
     return this.enqueueSave(async() => {
-      if(this.unloaded || this.outdated)return;
+      if(this.unloaded || this.outdated || this.settings.username !== this.data.username)return;
       const copy = films => films.map(film => ({ ...film })), data = { ...this.data, films: copy(films), ...(watchlist ? { watchlist: { ...watchlist, films: copy(watchlist.films) } } : {}), settings: this.settings };
       const waiting = [...this.data.films, ...this.activeWatchlist()].some(film => !film.metadataAt);
       await this.saveData(data);
@@ -1970,7 +1970,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
     if(!this.settings.username) { this.openSettings(); return false; }
     this.syncing = true; this.outdated = false; this.error = ''; this.progress = 'Refreshing…'; this.updateStatus();
     try {
-      const username = validUsername(this.settings.username);
+      const account = this.settings.username, username = validUsername(account);
       const rss = this.fetchPage(`/${username}/rss/`).then(parseRecentLogs).catch(() => []); // The full watched list remains usable if RSS is unavailable.
       // The watchlist loads alongside the library; a private or missing watchlist never blocks the library.
       const savedWatchlist = this.data.watchlist, fullSync = savedWatchlist?.username === this.settings.username && !savedWatchlist.imported && Date.now()-Date.parse(savedWatchlist.fullSync || '') < WATCHLIST_FULL_AGE ? savedWatchlist.fullSync : null;
@@ -2025,7 +2025,10 @@ module.exports = class LetterboxdLibrary extends Plugin {
       } else this.watchlistError = watchlist?.imported ? 'Showing your imported watchlist. The live watchlist is private or unavailable.' : `Watchlist unavailable.${/unfamiliar|incomplete/.test(watchlistFound?.message || '') ? '' : ' It may be private.'}${watchlistFound?.message ? ' ' + watchlistFound.message : ''}`;
       // Skipped while copying, which should not wait for extra details.
       const backfill = found && !this.copying ? films.filter(film => film.metadataAt && (!film.directors || this.settings.showBackdrops && film.backdrop === undefined) && !stale.includes(film)).slice(0, BACKFILL_PER_REFRESH) : [];
-      const library = () => ({ films, username: this.settings.username, lastSync: new Date().toISOString(), watchlist });
+      const library = () => {
+        if(this.settings.username !== account)throw new Error('Your username changed during this refresh. Refresh again to load the new library.');
+        return { films, username: account, lastSync: new Date().toISOString(), watchlist };
+      };
       if(found && missing.length+stale.length+backfill.length+(this.copying || !this.settings.ownPosters ? 0 : films.filter(wantsPoster).length) > EARLY_SAVE_SIZE && !await this.commitEarly(library()))return false;
       const failed = await this.loadDetails([...missing, ...stale, ...backfill], missing.length || backfill.length ? 'Loading film details…' : '', found && (() => this.saveDetails(films, watchlist)));
       if(found && !this.copying && this.settings.ownPosters)await this.loadPosters(films);
