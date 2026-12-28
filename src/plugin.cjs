@@ -719,7 +719,8 @@ class LibraryBlock extends MarkdownRenderChild {
   }
   // Returns the films in the order they go on the wall, working out the place of each when it is drawn. The wall is packed again when its width changes.
   packFilms(list, films, rating, redraw) {
-    const width = list.clientWidth, wall = packWall(films, rating, width), Observer = list.ownerDocument.defaultView?.ResizeObserver;
+    // A scrollbar that appears once the wall is drawn makes it a little narrower. Planning for the same width again keeps every film in its place.
+    const width = this.packed = sameWidth(this.packed, list.clientWidth) ? this.packed : list.clientWidth, wall = packWall(films, rating, width), Observer = list.ownerDocument.defaultView?.ResizeObserver;
     this.tiles = new Map();
     list.style.setProperty('--lb-wall-columns', String(wall.columns));
     this.wallObserver?.disconnect();

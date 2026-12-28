@@ -7,10 +7,10 @@ const MIN_RATED = 3;
 
 // Film lengths, with the search that finds each.
 const LENGTHS = [['< 1h', 'Under 1 hour', 0, 60, 'under 60 min'], ['1h', '1 hour to 1 hour 29', 60, 90, 'over 59 min under 90 min'], ['1½h', '1 hour 30 to 1 hour 59', 90, 120, 'over 89 min under 120 min'], ['2h', '2 hours to 2 hours 29', 120, 150, 'over 119 min under 150 min'], ['2½h', '2 hours 30 to 2 hours 59', 150, 180, 'over 149 min under 180 min'], ['3h+', '3 hours or more', 180, Infinity, 'over 179 min']];
-// Making a date format takes far longer than using it, so each style is made once.
+// Making a date format takes far longer than using it, so each style is made once, and again when the computer's time zone changes.
 const formats = new Map();
 function dateFormat(style) {
-  const key = JSON.stringify(style);
+  const key = JSON.stringify([style, new Date().getTimezoneOffset()]);
   if(!formats.has(key))formats.set(key, new Intl.DateTimeFormat(undefined, style));
   return formats.get(key);
 }
