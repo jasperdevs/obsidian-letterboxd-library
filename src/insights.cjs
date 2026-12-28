@@ -7,6 +7,13 @@ const MIN_RATED = 3;
 
 // Film lengths, with the search that finds each.
 const LENGTHS = [['< 1h', 'Under 1 hour', 0, 60, 'under 60 min'], ['1h', '1 hour to 1 hour 29', 60, 90, 'over 59 min under 90 min'], ['1½h', '1 hour 30 to 1 hour 59', 90, 120, 'over 89 min under 120 min'], ['2h', '2 hours to 2 hours 29', 120, 150, 'over 119 min under 150 min'], ['2½h', '2 hours 30 to 2 hours 59', 150, 180, 'over 149 min under 180 min'], ['3h+', '3 hours or more', 180, Infinity, 'over 179 min']];
+// Making a date format takes far longer than using it, so each style is made once.
+const formats = new Map();
+function dateFormat(style) {
+  const key = JSON.stringify(style);
+  if(!formats.has(key))formats.set(key, new Intl.DateTimeFormat(undefined, style));
+  return formats.get(key);
+}
 const noon = day => new Date(`${day}T12:00:00`);
 
 // When films were watched: how many each day, the longest run of days in a row, the busiest day and the days of the week.
@@ -103,9 +110,8 @@ function renderGroups(panel, block, data, total, show) {
 function renderCalendar(panel, data, show, now = new Date()) {
   const DAYS = 7, start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
   start.setDate(start.getDate()-(start.getDay()+6)%7-52*DAYS);
-  const today = dayKey(now), label = (day, style) => new Intl.DateTimeFormat(undefined, style).format(noon(day)), films = count => `${count} ${count === 1 ? 'film' : 'films'}`;
-  // Making a date format takes far longer than using it, and there are over 300 days to name.
-  const dayName = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }), monthName = new Intl.DateTimeFormat(undefined, { month: 'short' });
+  const today = dayKey(now), label = (day, style) => dateFormat(style).format(noon(day)), films = count => `${count} ${count === 1 ? 'film' : 'films'}`;
+  const dayName = dateFormat({ weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }), monthName = dateFormat({ month: 'short' });
   const section = panel.createEl('section', { cls: 'lb-facts-panel lb-wide lb-calendar-panel' });
   section.createDiv({ text: 'Your year in films', cls: 'lb-section-title' });
   const subtitle = section.createDiv({ cls: 'lb-chart-subtitle' });
@@ -133,4 +139,4 @@ function renderCalendar(panel, data, show, now = new Date()) {
   const view = section.ownerDocument.defaultView;
   view?.requestAnimationFrame?.(() => { scroll.scrollLeft = scroll.scrollWidth; });
 }
-module.exports = { renderCalendar, insights, topNames, renderGroups };
+module.exports = { dateFormat, renderCalendar, insights, topNames, renderGroups };

@@ -6,7 +6,7 @@ const { FilmNotes, SHELF, filmNote, noteName, renderNoteButton } = require('./fi
 const NoteSuggest = require('./note-suggest.cjs');
 const { packWall, wallRating } = require('./wall.cjs');
 const { searchFilms, prepareSearch } = require('./search.cjs');
-const { renderCalendar, insights, topNames, renderGroups } = require('./insights.cjs');
+const { dateFormat, renderCalendar, insights, topNames, renderGroups } = require('./insights.cjs');
 const { Besties, renderBesties, parseFavorites, parsePeople, combinations } = require('./besties.cjs');
 const PAGE_SIZES = [25, 50, 100, 0];
 const pageSize = value => PAGE_SIZES.includes(value) ? value : 50;
@@ -294,8 +294,7 @@ function releaseLabel(film) {
   const date=releaseDate(film?.releaseDate);
   return date ? dayLabel(date) : String(film?.year ?? '—');
 }
-// Making a date format takes far longer than using it, and long lists have thousands of dates.
-const DAY = {day:'numeric',month:'short',year:'numeric'}, DAY_FORMAT = new Intl.DateTimeFormat(undefined,{...DAY,timeZone:'UTC'}), LOCAL_DAY_FORMAT = new Intl.DateTimeFormat(undefined,DAY);
+const DAY = {day:'numeric',month:'short',year:'numeric'}, DAY_FORMAT = dateFormat({...DAY,timeZone:'UTC'}), LOCAL_DAY_FORMAT = dateFormat(DAY);
 const dayLabel = date => DAY_FORMAT.format(new Date(`${date}T00:00:00Z`));
 function loggedLabel(film) {
   const value=film.loggedDate;
@@ -619,7 +618,7 @@ class LibraryBlock extends MarkdownRenderChild {
     const bottom = list.ownerDocument.defaultView.innerHeight;
     let last = this.drawn-1;
     while(last > this.passed.length && this.cards[last].getBoundingClientRect().top > bottom)last--;
-    this.drawn = Math.min(this.drawn, last+1+LIST_BATCH);
+    this.drawn = Math.min(this.drawn, last+11);
   }
   // Films scrolled far past leave the page and return before they are seen again, so the ones on screen stay light with thousands of films.
   // `above` is how much of the list lies above the window. `passed` holds the place of each film that left, always counted from the first.
@@ -822,7 +821,7 @@ class LibraryBlock extends MarkdownRenderChild {
     const timed = extra.lengths.reduce((sum, { count }) => sum+count, 0), length = key => extra.lengths.find(entry => entry.key === key);
     if(timed)chart('Film length', `${summary.averageRuntime === null ? '—' : Math.round(summary.averageRuntime)} min average`, extra.lengths.map(({ key, count }) => [key, count]), key => length(key).name, 'lb-chart-orange', key => this.showInLibrary(length(key).query));
     if(extra.days.size) {
-      const weekday = (day, style) => new Intl.DateTimeFormat(undefined, { weekday: style, timeZone: 'UTC' }).format(new Date(Date.UTC(2024, 0, day+1))), most = extra.weekdays.indexOf(Math.max(...extra.weekdays));
+      const weekday = (day, style) => dateFormat({ weekday: style, timeZone: 'UTC' }).format(new Date(Date.UTC(2024, 0, day+1))), most = extra.weekdays.indexOf(Math.max(...extra.weekdays));
       chart('Days of the week', `Mostly on ${weekday(most, 'long')}`, extra.weekdays.map((count, day) => [day, count]), day => weekday(day, 'long'), 'lb-chart-purple', null, day => weekday(day, 'short'));
     }
     const details = panel.createEl('section', { cls: 'lb-facts-panel' });
@@ -874,7 +873,7 @@ class LibraryBlock extends MarkdownRenderChild {
     }
     if(summary.loggedYears.length>1)chart('Logged by year',`${summary.loggedYears.reduce((sum,[,count])=>sum+count,0)} films with a log date`,summary.loggedYears,key=>String(key),'lb-chart-purple',key=>this.showInLibrary(`logged:${key}`));
     if(extra.months.filter(([,count])=>count).length>1) {
-      const month=(key,style)=>new Intl.DateTimeFormat(undefined,{...style,timeZone:'UTC'}).format(new Date(`${key}-01T00:00:00Z`));
+      const month=(key,style)=>dateFormat({...style,timeZone:'UTC'}).format(new Date(`${key}-01T00:00:00Z`));
       chart('Last 12 months',`${extra.months.reduce((sum,[,count])=>sum+count,0)} films logged`,extra.months,key=>month(key,{month:'long',year:'numeric'}),'lb-chart-purple',key=>this.showInLibrary(`logged:${key}`),key=>month(key,{month:'narrow'}));
     }
     if(extra.words) {
