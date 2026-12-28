@@ -710,6 +710,26 @@ test('a username changed during a refresh never gets the films of the previous o
   assert.equal(await h.plugin.refresh(),false);assert.match(h.notices.at(-1),/username changed/);
   assert.equal(h.plugin.settings.username,'reader_two');assert.equal(h.plugin.saved.username,'reader_one');assert.equal(JSON.stringify(h.plugin.saved.films),before);
 });
+test('details are asked for again after a month for recent films and three months for older ones, on the watchlist too',async()=>{
+  const h=await loaded(),year=new Date().getFullYear(),ago=days=>new Date(Date.now()-days*86400000).toISOString();
+  h.routes.set(WATCH_URL,{status:200,text:watchlistPage([['soon','Soon',year,null],['classic','Classic',1950,null]],2)});
+  for(const slug of ['soon','classic'])h.routes.set(`https://letterboxd.com/film/${slug}/`,metadata(90));
+  assert.equal(await h.plugin.refresh(),true);
+  const asked=async days=>{for(const film of [...h.plugin.data.films,...h.plugin.data.watchlist.films])film.metadataAt=ago(film.title==='Soon'||film.title==='Classic' ? days : 1);h.requests.length=0;assert.equal(await h.plugin.refresh(),true);return h.requests.filter(url=>url.includes('/film/')).map(url=>url.split('/')[4]).sort();};
+  assert.deepEqual(await asked(20),[]);assert.deepEqual(await asked(40),['soon']);assert.deepEqual(await asked(100),['classic','soon']);
+});
+test('an import shows details while they load and keeps them when Obsidian closes',async()=>{
+  const h=harness();await h.plugin.onload();await h.plugin.saveSettings({username:'reader_one'});
+  const films=many(0,150),csv=['Date,Name,Year,Letterboxd URI',...films.map(([,title],i)=>`2026-01-01,${title},2020,https://boxd.it/a${i}`)].join('\n');let asked=0;
+  for(let i=0;i<films.length;i++)h.routes.set(`https://boxd.it/a${i}`,()=>{if(++asked===130)h.plugin.onunload();return metadata(90);});
+  await h.plugin.importFile({name:'watched.csv',size:csv.length,text:async()=>csv});
+  assert.equal(h.plugin.saved.films.length,150);assert.ok(h.plugin.saved.films.filter(film=>film.metadataAt).length>=100);
+});
+test('opening a film twice asks for its backdrop once',async()=>{
+  const h=await loaded(),film=h.plugin.activeFilms()[0];delete film.backdrop;h.requests.length=0;
+  await Promise.all([h.plugin.backdrop(film),h.plugin.backdrop(film)]);assert.equal(h.requests.length,1);
+  await h.plugin.saveQueue;assert.equal(h.plugin.saved.films.find(one=>one.path===film.path).backdrop,null);
+});
 test('when one page of the list fails, the pages that loaded are not asked for again',async()=>{
   const h=await loaded(),films=many(0,10);let failed=false;
   for(const [slug] of films)h.routes.set(`https://letterboxd.com/film/${slug}/`,metadata(90));

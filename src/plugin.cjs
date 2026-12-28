@@ -18,7 +18,11 @@ const DEFAULT_SETTINGS = { showWatchlist: true, showStats: true, showBesties: tr
 const BASES_VERSION = '1.9.10';
 const REQUEST_CONCURRENCY = 6;
 const REQUEST_TIMEOUT = 30000;
+// A new note waits this long for its poster to be saved, and otherwise shows the one online.
+const POSTER_TIMEOUT = 5000;
 const METADATA_MAX_AGE = 30*86400000;
+// The average of a film that has been out for a while hardly moves, so it is asked for less often.
+const SETTLED_MAX_AGE = 90*86400000;
 const STALE_PER_REFRESH = 30;
 // Libraries saved before directors, genres and backdrops were read get them over the next refreshes.
 const BACKFILL_PER_REFRESH = 500;
@@ -32,6 +36,8 @@ const DETAILS_PER_SAVE = 100;
 // An unchanged watchlist is only read in full this often, for titles that were renamed on Letterboxd.
 const WATCHLIST_FULL_AGE = 7*86400000;
 const LIST_BATCH = 25;
+// Films this many pixels above the window can leave the page.
+const PASSED = 2000;
 // Larger libraries wait for a pause in typing before the list is redrawn.
 const LARGE_LIBRARY = 1500;
 const TYPING_PAUSE = 120;
@@ -66,9 +72,9 @@ async function pool(items, limit, task) {
   return results;
 }
 // A request that never answers, such as one cut off when a phone sleeps, would otherwise block refreshing until Obsidian restarts.
-async function request(options) {
+async function request(options, limit = REQUEST_TIMEOUT) {
   let timer;
-  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Letterboxd did not respond. Try again later.')), REQUEST_TIMEOUT); });
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Letterboxd did not respond. Try again later.')), limit); });
   try { return await Promise.race([requestUrl(options), late]); } finally { clearTimeout(timer); }
 }
 // Shared collators: localeCompare with options builds a new collator on every call, which dominated sort time.
@@ -188,6 +194,8 @@ function addDiary(film, diary, newest, entry = diary.get(filmKey(film))) {
   return true;
 }
 const newestWatch = diary => [...diary.values()].flatMap(entry=>entry.watched).sort().at(-1) || '';
+// The ZIP checksum of every single byte, so a file is checked a byte at a time instead of bit by bit.
+const CHECKSUMS = Uint32Array.from({ length: 256 }, (_, byte) => { for(let bit=0;bit<8;bit++)byte = byte>>>1^(byte&1 ? 0xedb88320 : 0); return byte; });
 function zipEntry(bytes, filename = 'watched.csv') {
   const data=ArrayBuffer.isView(bytes) ? new Uint8Array(bytes.buffer,bytes.byteOffset,bytes.byteLength) : new Uint8Array(bytes);
   const view=new DataView(data.buffer,data.byteOffset,data.byteLength),decoder=new TextDecoder();
@@ -214,7 +222,7 @@ function zipEntry(bytes, filename = 'watched.csv') {
       if(method!==0 && method!==8)throw new Error('Unsupported ZIP compression. Extract watched.csv and import it.');
       const output=method===0 ? compressed : inflateSync(compressed,{out:new Uint8Array(uncompressed)});
       let crc=0xffffffff;
-      for(const byte of output){crc^=byte;for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}
+      for(const byte of output)crc=crc>>>8^CHECKSUMS[(crc^byte)&255];
       if(output.length!==uncompressed || ((crc^0xffffffff)>>>0)!==checksum)throw new Error('Damaged export ZIP.');
       return decoder.decode(output);
     }
@@ -284,18 +292,18 @@ function releaseDate(value) {
 function releaseKey(film) { return releaseDate(film.releaseDate) || (film.year == null ? '' : `${film.year}-00-00`); }
 function releaseLabel(film) {
   const date=releaseDate(film?.releaseDate);
-  return date ? new Intl.DateTimeFormat(undefined,{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(`${date}T00:00:00Z`)) : String(film?.year ?? '—');
+  return date ? dayLabel(date) : String(film?.year ?? '—');
 }
-const dayLabel = date => new Intl.DateTimeFormat(undefined,{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(`${date}T00:00:00Z`));
+// Making a date format takes far longer than using it, and long lists have thousands of dates.
+const DAY = {day:'numeric',month:'short',year:'numeric'}, DAY_FORMAT = new Intl.DateTimeFormat(undefined,{...DAY,timeZone:'UTC'}), LOCAL_DAY_FORMAT = new Intl.DateTimeFormat(undefined,DAY);
+const dayLabel = date => DAY_FORMAT.format(new Date(`${date}T00:00:00Z`));
 function loggedLabel(film) {
   const value=film.loggedDate;
   if(!value)return 'Logged date unavailable';
   const day=releaseDate(value);
   const date=new Date(day ? `${day}T00:00:00Z` : value);
   if(!Number.isFinite(date.getTime()))return 'Logged date unavailable';
-  const options={day:'numeric',month:'short',year:'numeric'};
-  if(day)options.timeZone='UTC';
-  return `Logged ${new Intl.DateTimeFormat(undefined,options).format(date)}`;
+  return `Logged ${(day ? DAY_FORMAT : LOCAL_DAY_FORMAT).format(date)}`;
 }
 function validReviewUrl(value) {
   if(typeof value!=='string')return null;
@@ -564,7 +572,7 @@ class LibraryBlock extends MarkdownRenderChild {
     });
     this.plugin.blocks.add(this);this.render();
   }
-  onunload() { this.listObserver?.disconnect(); this.wallObserver?.disconnect(); this.plugin.blocks.delete(this); }
+  onunload() { this.stopWatching(); this.plugin.blocks.delete(this); }
   updateStatus() {
     const p = this.plugin, root = this.containerEl, header = root.querySelector('.lb-header');
     if(!header) { this.render(); return; }
@@ -607,41 +615,94 @@ class LibraryBlock extends MarkdownRenderChild {
   // Drawing again only takes the films down to the bottom of the window. The ones further on are added again while scrolling.
   keepNearby() {
     const list = this.list;
-    if(!(this.drawn > LIST_BATCH) || !list?.offsetHeight || list.children.length !== this.drawn)return;
+    if(!(this.drawn > LIST_BATCH) || !list?.offsetHeight || this.cards.length !== this.drawn)return;
     const bottom = list.ownerDocument.defaultView.innerHeight;
     let last = this.drawn-1;
-    while(last > 0 && list.children[last].getBoundingClientRect().top > bottom)last--;
+    while(last > this.passed.length && this.cards[last].getBoundingClientRect().top > bottom)last--;
     this.drawn = Math.min(this.drawn, last+1+LIST_BATCH);
   }
+  // Films scrolled far past leave the page and return before they are seen again, so the ones on screen stay light with thousands of films.
+  // `above` is how much of the list lies above the window. `passed` holds the place of each film that left, always counted from the first.
+  passBy(above) {
+    const { list, cards, passed } = this, start = passed.length, wall = list.classList.contains('lb-wall'), top = list.getBoundingClientRect().top;
+    const place = i => { if(i < start)return passed[i]; const box = cards[i].getBoundingClientRect(); return { top: box.top-top, bottom: box.bottom-top }; };
+    // Except on the wall, where each film has its own spot, only whole rows can leave.
+    const row = i => { while(!wall && i > 0 && i < cards.length && Math.abs(place(i).top-place(i-1).top) < 1)i--; return i; };
+    let next = start;
+    while(next > 0 && passed[next-1].bottom > above-PASSED)next--;
+    if(next === start) {
+      if(place(start).bottom > above-2*PASSED)return;
+      const busy = cards.findIndex(card => card.contains(list.ownerDocument.activeElement)), end = busy < 0 ? cards.length-LIST_BATCH : busy;
+      while(next < end && place(next).bottom < above-1.5*PASSED)next++;
+    }
+    next = row(next);
+    if(next > start) {
+      const places = cards.slice(start, next).map((_, i) => place(start+i));
+      const offset = place(next).top;
+      for(const card of cards.slice(start, next))card.remove();
+      passed.push(...places);
+      if(!wall)list.style.paddingTop = `${offset}px`;
+    } else if(next < start) {
+      const offset = passed[next].top;
+      list.prepend(...cards.slice(next, start)); passed.length = next;
+      if(!wall)list.style.paddingTop = next ? `${offset}px` : '';
+    }
+  }
+  // Follows scrolling for as long as this list is on screen.
+  followScroll(list) {
+    this.follow?.abort();
+    const { signal } = this.follow = new AbortController(), Observer = list.ownerDocument.defaultView?.ResizeObserver;
+    let width = list.clientWidth;
+    list.ownerDocument.addEventListener('scroll', ({ target }) => {
+      const page = target.scrollingElement || target;
+      if(!page.contains(list) || !sameWidth(list.clientWidth, width))return;
+      const above = Math.max(0, page.getBoundingClientRect().top)-list.getBoundingClientRect().top;
+      // Kept from before a change in width, because a page that gets shorter scrolls by itself.
+      this.scrolled = { page, above, width: list.clientWidth, doc: list.ownerDocument };
+      if(this.cards.length > 4*LIST_BATCH)this.passBy(above);
+    }, { signal, capture: true, passive: true });
+    // Rows have other heights at another width, so everything returns. The wall is placed again instead.
+    if(!Observer || list.classList.contains('lb-wall'))return;
+    const resized = new Observer(() => {
+      if(!list.clientWidth || sameWidth(list.clientWidth, width))return;
+      width = list.clientWidth;
+      if(this.passed.length) { list.prepend(...this.cards.slice(0, this.passed.length)); this.passed.length = 0; list.style.paddingTop = ''; }
+    });
+    resized.observe(list); signal.addEventListener('abort', () => resized.disconnect());
+  }
+  stopWatching() { this.listObserver?.disconnect(); this.wallObserver?.disconnect(); this.follow?.abort(); }
   // Draws the first films and adds the rest while scrolling, so "All" stays fast with thousands of films.
   // `keep` redraws as many as were already on screen, which holds the scroll position.
   fillList(list, films, add, keep) {
-    this.listObserver?.disconnect(); this.listObserver = null; this.list = list;
+    this.listObserver?.disconnect(); this.listObserver = null; this.list = list; this.cards = []; this.passed = [];
+    list.style.paddingTop = '';
     const Observer = list.ownerDocument.defaultView?.IntersectionObserver;
     let drawn = 0;
     const more = count => {
       const end = Math.min(films.length, drawn+count);
-      while(drawn < end)add(films.at(drawn++));
+      while(drawn < end) { add(films.at(drawn++)); this.cards.push(list.lastElementChild); }
       this.drawn = drawn;
       if(drawn === films.length)return;
       // A film before the end loads the next batch early; the last one covers jumping straight to the bottom.
-      this.listObserver.observe(list.children[Math.max(0, drawn-10)]); this.listObserver.observe(list.lastElementChild);
+      this.listObserver.observe(this.cards[Math.max(0, drawn-10)]); this.listObserver.observe(this.cards[drawn-1]);
     };
     if(Observer)this.listObserver = new Observer(entries => {
       if(!entries.some(entry => entry.isIntersecting))return;
       this.listObserver.disconnect(); more(LIST_BATCH);
     }, { scrollMargin: '1000px' }); // Starts before the end is in view, so posters have time to load.
     more(Observer ? Math.max(LIST_BATCH, keep ? this.drawn || 0 : 0) : films.length);
+    if(Observer && films.length > 4*LIST_BATCH)this.followScroll(list); else this.follow?.abort();
   }
   // Places the wall again for a new width, and keeps the film at the top of the window where it is.
   repack(list, draw, width) {
     const box = el => el.getBoundingClientRect(), { page, above, width: before } = sameWidth(this.scrolled?.width, width) && this.scrolled.doc === list.ownerDocument ? this.scrolled : {}, drawn = this.drawn;
     // The posters have already grown or shrunk with the wall, so what was at the top is now this far down.
-    const down = above*list.clientWidth/before, first = above > 0 ? [...list.children].findIndex(card => box(card).bottom-box(list).top > down) : -1;
+    const scale = list.clientWidth/before, top = box(list).top, bottom = i => i < this.passed.length ? this.passed[i].bottom*scale : box(this.cards[i]).bottom-top;
+    const first = above > 0 ? this.cards.findIndex((_, i) => bottom(i) > above*scale) : -1;
     this.keepNearby();
     if(first > 0)this.drawn = Math.min(drawn, Math.max(this.drawn, first+4*LIST_BATCH));
     holdHeight(list, () => draw(true));
-    if(first > 0 && list.children[first])page.scrollTop += box(list.children[first]).top-Math.max(0, box(page).top);
+    if(first > 0 && this.cards[first])page.scrollTop += box(this.cards[first]).top-Math.max(0, box(page).top);
   }
   // Returns the films in the order they go on the wall, working out the place of each when it is drawn. The wall is packed again when its width changes.
   packFilms(list, films, rating, redraw) {
@@ -656,20 +717,13 @@ class LibraryBlock extends MarkdownRenderChild {
         if(list.clientWidth && !sameWidth(list.clientWidth, width))waiting = setTimeout(() => { if(list.isConnected)redraw(width); }, width ? 120 : 0);
       });
       resized.observe(list);
-      // How far the wall is scrolled is kept from before a change in width, because a page that gets shorter scrolls by itself.
-      const listening = new AbortController();
-      list.ownerDocument.addEventListener('scroll', ({ target }) => {
-        const page = target.scrollingElement || target;
-        if(page.contains(list) && sameWidth(list.clientWidth, width))this.scrolled = { page, doc: list.ownerDocument, width: list.clientWidth, above: Math.max(0, page.getBoundingClientRect().top)-list.getBoundingClientRect().top };
-      }, { signal: listening.signal, capture: true, passive: true });
-      this.wallObserver = { disconnect: () => { resized.disconnect(); listening.abort(); } };
+      this.wallObserver = resized;
     }
     return { length: films.length, at: i => { const tile = wall.tile(i), film = films[tile.index]; this.tiles.set(film, tile); return film; } };
   }
   build() {
     const p = this.plugin, root = this.containerEl;
-    this.listObserver?.disconnect();
-    this.wallObserver?.disconnect(); root.empty(); root.addClass('letterboxd-library'); this.diarySections = []; this.noteMarks = [];
+    this.stopWatching(); root.empty(); root.addClass('letterboxd-library'); this.diarySections = []; this.noteMarks = [];
     if(this.embed)root.addClass('lb-embed');
     if(this.wrongOptions.length)root.createDiv({ cls: 'lb-status lb-error', text: `Not understood: ${this.wrongOptions.join(', ')}. You can use tab (library, watchlist, stats), search, limit and layout (list, grid, wall).` });
     const films = p.activeFilms();
@@ -1329,7 +1383,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
     this.registerEvent(this.app.workspace.on('active-leaf-change', keep));
     this.registerEvent(this.app.workspace.on('layout-change', () => this.settleOpened()));
     const vault = this.app.vault;
-    for(const name of ['create','modify','delete'])this.registerEvent(vault.on(name, file => { if(file.path === this.settings.diaryPath)this.loadDiary(); }));
+    for(const name of ['create','modify','delete'])this.registerEvent(vault.on(name, file => { if(file.path === this.settings.diaryPath && !this.savingDiary)this.loadDiary(); }));
     this.registerEvent(vault.on('rename', (file, oldPath) => { if(oldPath === this.settings.diaryPath)this.saveSettings({ diaryPath: file.path }); if(oldPath === this.settings.notePath)this.saveSettings({ notePath: file.path }); if(oldPath === this.settings.shelfPath)this.saveSettings({ shelfPath: file.path }); }));
     const notesChanged = (path, frontmatter) => { if(this.filmNotes.changed(path, frontmatter))for(const block of this.blocks)block.updateNotes(); };
     this.registerEvent(this.app.metadataCache.on('changed', (file, _text, cache) => notesChanged(file.path, cache?.frontmatter)));
@@ -1427,8 +1481,12 @@ module.exports = class LetterboxdLibrary extends Plugin {
   async saveDiaryEntry(film, previous, next) {
     const path = validNotePath(this.settings.diaryPath), file = this.app.vault.getAbstractFileByPath(path);
     const change = markdown => changeDiary(markdown, film, filmUrl(film), previous, next);
-    if(file)await this.app.vault.process(file, change);
-    else if(next) { await this.createNote(path, change('')); new Notice(`Private diary saved in ${path}`); }
+    // The note also reports this change itself. It is read once, when the change is complete.
+    this.savingDiary = true;
+    try {
+      if(file)await this.app.vault.process(file, change);
+      else if(next) { await this.createNote(path, change('')); new Notice(`Private diary saved in ${path}`); }
+    } finally { this.savingDiary = false; }
     await this.loadDiary();
   }
   // A new path moves the diary there. An existing note is used as it is.
@@ -1481,7 +1539,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
     try {
       const { vault } = this.app, image = notePath.replace(/([^/]+)\.md$/, 'Posters/$1.jpg');
       if(await vault.adapter.exists(image))return image;
-      const response = await request({ url, throw: false });
+      const response = await request({ url, throw: false }, POSTER_TIMEOUT);
       if(response.status !== 200)return null;
       await this.createFolders(image);
       await vault.createBinary(image, response.arrayBuffer);
@@ -1807,11 +1865,17 @@ module.exports = class LetterboxdLibrary extends Plugin {
   // The film's backdrop. Libraries loaded before backdrops were kept ask for it once, when the film is opened.
   async backdrop(film) {
     if(film.backdrop !== undefined || !filmUrl(film))return film.backdrop || null;
+    // Opening the film again before the answer arrives does not ask twice.
+    const pending = this.backdrops ||= new Map();
+    if(!pending.has(film.path))pending.set(film.path, this.findBackdrop(film).finally(() => pending.delete(film.path)));
+    return pending.get(film.path);
+  }
+  async findBackdrop(film) {
     try {
       const { backdrop } = await this.metadata(film);
       film.backdrop = backdrop;
       const saved = this.activeFilms().find(one => one.path === film.path);
-      if(saved) { saved.backdrop = backdrop; await this.enqueueSave(() => this.unloaded ? null : this.saveData({ ...this.data, settings: this.settings })); }
+      if(saved) { saved.backdrop = backdrop; this.enqueueSave(() => this.unloaded ? null : this.saveData({ ...this.data, settings: this.settings })).catch(() => {}); }
     } catch { /* The blurred poster stays. */ }
     return film.backdrop || null;
   }
@@ -1878,11 +1942,13 @@ module.exports = class LetterboxdLibrary extends Plugin {
       }
       const library = () => ({ films: select(films), username, lastSync: new Date().toISOString(), ...(watchlist ? { watchlist } : {}) });
       const queue = films.filter(film => !film.metadataAt || !film.releaseDate);
-      if(queue.length > EARLY_SAVE_SIZE && !await this.commitEarly(library()))return false;
-      await this.loadDetails(queue, 'Loading film details…');
+      const planned = watchlist ? watchlist.films.filter(film => !film.metadataAt).length : 0, early = queue.length+planned > EARLY_SAVE_SIZE;
+      if(early && !await this.commitEarly(library()))return false;
+      const save = early && (() => this.saveDetails(select([...films]), watchlist));
+      await this.loadDetails(queue, 'Loading film details…', save);
       if(this.unloaded)return false;
       let missing = films.filter(film => !film.metadataAt).length;
-      if(watchlist)missing += await this.watchlistDetails(watchlist.films, films);
+      if(watchlist)missing += await this.watchlistDetails(watchlist.films, films, save);
       // select() remembers its result per list, so the finished films go in as a new list.
       const next = { ...library(), films: select([...films]) };
       if(this.unloaded)return false;
@@ -1926,9 +1992,9 @@ module.exports = class LetterboxdLibrary extends Plugin {
     for(const item of items) { const found = known.get(item.path) || known.get(filmKey(item)); if(found)Object.assign(item, detailFields(found)); }
   }
   // Fills watchlist rows from known library or watchlist details, fetching only the rest. Returns how many could not be loaded.
-  watchlistDetails(items, library) {
+  watchlistDetails(items, library, save) {
     this.useKnownDetails(items, library);
-    return this.loadDetails(items.filter(item => !item.metadataAt), 'Loading watchlist details…');
+    return this.loadDetails(items.filter(item => !item.metadataAt), 'Loading watchlist details…', save);
   }
   commitWatchlist(watchlist) {
     return this.enqueueSave(async()=>{
@@ -2010,7 +2076,6 @@ module.exports = class LetterboxdLibrary extends Plugin {
         for(const film of films)if(!film.metadataAt && planned.has(film.path)) { Object.assign(film, detailFields(planned.get(film.path))); film.year ??= planned.get(film.path).year; }
       }
       const missing = found ? films.filter(film => !film.metadataAt) : [];
-      const stale = found && !this.copying ? films.filter(film => film.metadataAt && age(film) > METADATA_MAX_AGE).sort((a,b) => age(b)-age(a)).slice(0, STALE_PER_REFRESH) : [];
       const watchlistFound = await watchlistPages;
       let watchlist = this.data.watchlist?.username === this.settings.username ? this.data.watchlist : null;
       this.watchlistError = '';
@@ -2023,6 +2088,10 @@ module.exports = class LetterboxdLibrary extends Plugin {
         missing.push(...items.filter(item => !item.metadataAt && (!found || !libraryByPath.has(item.path))));
         watchlist = { username: this.settings.username, films: items, lastSync: new Date().toISOString(), fullSync: watchlistFound.unchanged ? fullSync : new Date().toISOString() };
       } else this.watchlistError = watchlist?.imported ? 'Showing your imported watchlist. The live watchlist is private or unavailable.' : `Watchlist unavailable.${/unfamiliar|incomplete/.test(watchlistFound?.message || '') ? '' : ' It may be private.'}${watchlistFound?.message ? ' ' + watchlistFound.message : ''}`;
+      // Films that are only on the watchlist get newer details too. Upcoming ones change the most.
+      const maxAge = film => film.year < new Date().getFullYear()-1 ? SETTLED_MAX_AGE : METADATA_MAX_AGE;
+      const planned = watchlistFound instanceof Map ? watchlist.films.filter(film => !libraryByPath.has(film.path)) : [];
+      const stale = found && !this.copying ? [...films, ...planned].filter(film => film.metadataAt && age(film) > maxAge(film)).sort((a,b) => age(b)-age(a)).slice(0, STALE_PER_REFRESH) : [];
       // Skipped while copying, which should not wait for extra details.
       const backfill = found && !this.copying ? films.filter(film => film.metadataAt && (!film.directors || this.settings.showBackdrops && film.backdrop === undefined) && !stale.includes(film)).slice(0, BACKFILL_PER_REFRESH) : [];
       const library = () => {
