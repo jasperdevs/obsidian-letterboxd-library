@@ -605,7 +605,7 @@ test('the film window shows the backdrop, loads a missing one once, and works wi
   assert.equal(alpha().backdrop,null);const none=asked();assert.equal((await open()).querySelectorAll('.lb-backdrop img').length,1,'the blurred poster stays');assert.equal(asked(),none,'a film known to have none is not asked for again');
   const saved=alpha();delete saved.backdrop;const page=metadata(90);h.routes.set(url,{status:200,text:`${page.text}<div data-backdrop="https://a.ltrbxd.com/wide-1200-675-crop.jpg?v=1&amp;b=2"></div>`});
   assert.equal((await open()).querySelector('.lb-backdrop img:last-child').src,'https://a.ltrbxd.com/wide-1200-675-crop.jpg?v=1&b=2');await h.plugin.saveQueue;assert.equal(asked(),none+1);
-  await open();assert.equal(asked(),none+1);assert.match(alpha().backdrop,/wide-/);
+  assert.deepEqual([...(await open()).querySelectorAll('a[target=_blank]')].map(a=>a.href),Array(4).fill(url),'poster, title, average and button open the film on Letterboxd');assert.equal(asked(),none+1);assert.match(alpha().backdrop,/wide-/);
   await h.plugin.saveSettings({showBackdrops:false});const calm=await open();assert.equal(calm.querySelector('.lb-backdrop'),null);assert.equal(calm.querySelectorAll('.lb-hero-poster img').length,1);
   await h.plugin.saveSettings({showPosters:false});const plain=await open();assert.equal(plain.querySelectorAll('img').length,0);assert.match(plain.textContent,/Your rating/);
 });

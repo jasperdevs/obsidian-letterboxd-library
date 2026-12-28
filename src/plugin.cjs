@@ -953,6 +953,7 @@ class LibraryBlock extends MarkdownRenderChild {
   // Your film on its own: the backdrop, poster, ratings and details, then your review and private diary. `close` shuts the window when its note opens.
   filmWindow(content, film, close) {
     const p = this.plugin, url = filmUrl(film), pictures = p.settings.showPosters, own = p.posterOf(film);
+    const link = (parent, { attr, ...options }) => parent.createEl('a', { ...options, href: url, attr: { target: '_blank', rel: 'noopener noreferrer', ...attr } });
     const picture = (parent, src, more) => {
       const image = parent.createEl('img', { attr: { src, alt: '', decoding: 'async', referrerpolicy: 'no-referrer', ...more } });
       image.addEventListener('error', () => image.remove(), { once: true });
@@ -971,12 +972,14 @@ class LibraryBlock extends MarkdownRenderChild {
     }
     const hero = content.createDiv({ cls: `lb-hero${backdrop ? '' : ' lb-hero-plain'}` });
     if(pictures) {
-      const poster = hero.createDiv({ cls: 'lb-hero-poster' }), src = smallPoster(own, 230, 345);
+      // The title is the same link, so the poster is left out for keyboards and screen readers.
+      const poster = url ? link(hero, { cls: 'lb-hero-poster', attr: { 'aria-hidden': 'true', tabindex: '-1' } }) : hero.createDiv({ cls: 'lb-hero-poster' }), src = smallPoster(own, 230, 345);
       poster.createSpan({ text: film.title });
       if(src)picture(poster, src, { srcset: `${src} 1x, ${smallPoster(own, 460, 690)} 2x` });
     }
     const about = hero.createDiv({ cls: 'lb-hero-about' });
-    about.createEl('h2', { text: film.title, cls: 'lb-hero-title', attr: { 'aria-hidden': 'true' } });
+    const title = about.createEl('h2', { cls: 'lb-hero-title' });
+    if(url)link(title, { text: film.title, attr: { 'aria-label': `${film.title} on Letterboxd` } }); else title.setText(film.title);
     const facts = [film.year, Number.isInteger(film.runtime) && film.runtime > 0 ? `${film.runtime} min` : null].filter(value => value != null);
     if(facts.length)about.createDiv({ text: facts.join(' · '), cls: 'lb-film-meta' });
     const names = (parent, label, field, list, separator) => list.forEach((name, i) => {
@@ -986,9 +989,9 @@ class LibraryBlock extends MarkdownRenderChild {
     });
     if(film.directors?.length)names(about.createDiv({ cls: 'lb-film-meta' }), 'Directed by ', 'director', film.directors, ', ');
     const body = content.createDiv({ cls: 'lb-window-body' }), scores = body.createDiv({ cls: 'lb-scores' });
-    const score = (value, label, spoken) => { const box = scores.createDiv({ attr: { role: 'img', 'aria-label': spoken } }); box.createSpan({ text: value, cls: 'lb-score' }); box.createSpan({ text: label, cls: 'lb-stat-label' }); };
+    const score = (value, label, spoken, linked) => { const box = linked ? link(scores, { cls: 'lb-score-link', attr: { 'aria-label': `${spoken}. Open on Letterboxd` } }) : scores.createDiv({ attr: { role: 'img', 'aria-label': spoken } }); box.createSpan({ text: value, cls: 'lb-score' }); box.createSpan({ text: label, cls: 'lb-stat-label' }); };
     score(film.rating == null ? '—' : `${film.rating} ★`, 'Your rating', film.rating == null ? 'Not rated by you' : `Your rating: ${film.rating} out of 5`);
-    score(film.average == null ? '—' : `${film.average.toFixed(2)} ★`, 'Letterboxd', film.average == null ? 'Letterboxd average unavailable' : `Letterboxd average: ${film.average.toFixed(2)} out of 5`);
+    score(film.average == null ? '—' : `${film.average.toFixed(2)} ★`, 'Letterboxd', film.average == null ? 'Letterboxd average unavailable' : `Letterboxd average: ${film.average.toFixed(2)} out of 5`, Boolean(url));
     if(film.watched?.length)score(film.watched.length > 1 ? `${film.watched.length} times` : dayLabel(film.watched[0]), film.watched.length > 1 ? 'Watched' : 'Watched on', `Watched ${film.watched.map(dayLabel).join(', ')}`);
     else if(film.loggedDate)score(loggedLabel(film).replace(/^Logged /, ''), 'Logged on', loggedLabel(film));
     if(film.watched?.length > 1)body.createDiv({ text: `Watched ${film.watched.map(dayLabel).join(', ')}`, cls: 'lb-film-meta' });
@@ -996,7 +999,7 @@ class LibraryBlock extends MarkdownRenderChild {
     if(film.genres?.length)names(body.createDiv({ cls: 'lb-genres' }), '', 'genre', film.genres, '');
     const actions = body.createDiv({ cls: 'lb-window-actions' });
     renderNoteButton(actions, this, film, { full: true, onOpen: close });
-    if(url)actions.createEl('a', { text: 'View on Letterboxd', href: url, cls: 'lb-outside', attr: { target: '_blank', rel: 'noopener noreferrer' } });
+    if(url) { const outside = link(actions, { cls: 'lb-outside' }); outside.createSpan({ text: 'View on Letterboxd' }); setIcon(outside.createSpan({ cls: 'lb-outside-icon', attr: { 'aria-hidden': 'true' } }), 'external-link'); }
     this.filmSections(body, film, true);
   }
   // One film row. `own` adds your rating, reviews and private diary; watchlist rows have none of them.
