@@ -652,23 +652,33 @@ class LibraryBlock extends MarkdownRenderChild {
   followScroll(list) {
     this.follow?.abort();
     const { signal } = this.follow = new AbortController(), Observer = list.ownerDocument.defaultView?.ResizeObserver;
+    // A wall only changes with a real difference in width, but a few pixels can already change the rows of a grid.
+    const wall = list.classList.contains('lb-wall'), same = (a, b) => wall ? sameWidth(a, b) : a === b;
     let width = list.clientWidth;
+    this.followed = list.ownerDocument;
     list.ownerDocument.addEventListener('scroll', ({ target }) => {
       const page = target.scrollingElement || target;
-      if(!page.contains(list) || !sameWidth(list.clientWidth, width))return;
+      if(!page.contains(list) || !same(list.clientWidth, width))return;
       const above = Math.max(0, page.getBoundingClientRect().top)-list.getBoundingClientRect().top;
       // Kept from before a change in width, because a page that gets shorter scrolls by itself.
       this.scrolled = { page, above, width: list.clientWidth, doc: list.ownerDocument };
       if(this.cards.length > 4*LIST_BATCH)this.passBy(above);
     }, { signal, capture: true, passive: true });
     // Rows have other heights at another width, so everything returns. The wall is placed again instead.
-    if(!Observer || list.classList.contains('lb-wall'))return;
+    if(!Observer || wall)return;
     const resized = new Observer(() => {
-      if(!list.clientWidth || sameWidth(list.clientWidth, width))return;
+      if(!list.clientWidth || same(list.clientWidth, width))return;
       width = list.clientWidth;
       if(this.passed.length) { list.prepend(...this.cards.slice(0, this.passed.length)); this.passed.length = 0; list.style.paddingTop = ''; }
     });
     resized.observe(list); signal.addEventListener('abort', () => resized.disconnect());
+  }
+  // A library moved to another pane or window starts at its top again without a scroll, so films that left the page are returned here.
+  settleMoved() {
+    const { list } = this, page = this.scrolled?.page;
+    if(!list?.isConnected || !list.offsetHeight || !this.follow || this.follow.signal.aborted)return;
+    if(this.followed !== list.ownerDocument)this.followScroll(list);
+    if(this.passed.length)this.passBy(page?.contains(list) ? Math.max(0, page.getBoundingClientRect().top)-list.getBoundingClientRect().top : 0);
   }
   stopWatching() { this.listObserver?.disconnect(); this.wallObserver?.disconnect(); this.follow?.abort(); }
   // Draws the first films and adds the rest while scrolling, so "All" stays fast with thousands of films.
@@ -1381,7 +1391,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
     };
     this.registerEvent(this.app.workspace.on('file-open', keep));
     this.registerEvent(this.app.workspace.on('active-leaf-change', keep));
-    this.registerEvent(this.app.workspace.on('layout-change', () => this.settleOpened()));
+    this.registerEvent(this.app.workspace.on('layout-change', () => { this.settleOpened(); for(const block of this.blocks)block.settleMoved(); }));
     const vault = this.app.vault;
     for(const name of ['create','modify','delete'])this.registerEvent(vault.on(name, file => { if(file.path === this.settings.diaryPath && !this.savingDiary)this.loadDiary(); }));
     this.registerEvent(vault.on('rename', (file, oldPath) => { if(oldPath === this.settings.diaryPath)this.saveSettings({ diaryPath: file.path }); if(oldPath === this.settings.notePath)this.saveSettings({ notePath: file.path }); if(oldPath === this.settings.shelfPath)this.saveSettings({ shelfPath: file.path }); }));
@@ -2089,7 +2099,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
         watchlist = { username: this.settings.username, films: items, lastSync: new Date().toISOString(), fullSync: watchlistFound.unchanged ? fullSync : new Date().toISOString() };
       } else this.watchlistError = watchlist?.imported ? 'Showing your imported watchlist. The live watchlist is private or unavailable.' : `Watchlist unavailable.${/unfamiliar|incomplete/.test(watchlistFound?.message || '') ? '' : ' It may be private.'}${watchlistFound?.message ? ' ' + watchlistFound.message : ''}`;
       // Films that are only on the watchlist get newer details too. Upcoming ones change the most.
-      const maxAge = film => film.year < new Date().getFullYear()-1 ? SETTLED_MAX_AGE : METADATA_MAX_AGE;
+      const maxAge = film => film.year && film.year < new Date().getFullYear()-1 ? SETTLED_MAX_AGE : METADATA_MAX_AGE;
       const planned = watchlistFound instanceof Map ? watchlist.films.filter(film => !libraryByPath.has(film.path)) : [];
       const stale = found && !this.copying ? [...films, ...planned].filter(film => film.metadataAt && age(film) > maxAge(film)).sort((a,b) => age(b)-age(a)).slice(0, STALE_PER_REFRESH) : [];
       // Skipped while copying, which should not wait for extra details.
