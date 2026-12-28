@@ -78,8 +78,8 @@ function attempt(skyline, queue, count, chance) {
     }
     const [film] = left.splice(pick.i, 1);
     for(let i=0;i<pick.i;i++)left[i] = { ...left[i], passed: left[i].passed+1 };
-    // Next to the taller neighbour, so the free space stays in one piece.
-    const x = before >= after ? from : to-pick.width;
+    // Next to the taller neighbour, so the free space stays in one piece. At the right edge the free space is kept there, where the wall may end.
+    const x = to === columns || before >= after ? from : to-pick.width;
     tiles.push({ index: film.index, x, y, width: pick.width, height: pick.height });
     bent += pick.bend+(pick.bend > SLIGHT ? pick.bend*3 : 0);
     tops.fill(y+pick.height, x, x+pick.width);
@@ -88,9 +88,9 @@ function attempt(skyline, queue, count, chance) {
   return { tops, left, tiles, holes, empty, bent, score: empty*3+bent*8+(Math.max(...tops)-Math.min(...tops))*(left.length ? .5 : 4) };
 }
 // Fills the wall section by section and keeps the best of several attempts at each.
-function fill(steps, columns, attempts) {
-  const random = seeded(7), tiles = [], holes = [];
-  let queue = steps.map((step, index) => ({ step, index, passed: 0 })), tops = Array(columns).fill(0), empty = 0, bent = 0;
+function* sections(steps, columns, attempts) {
+  const random = seeded(7);
+  let queue = steps.map((step, index) => ({ step, index, passed: 0 })), tops = Array(columns).fill(0);
   while(queue.length) {
     let best = null;
     for(let i=0;i<attempts;i++) {
@@ -98,12 +98,12 @@ function fill(steps, columns, attempts) {
       if(!best || next.score < best.score)best = next;
       if(i >= 5 && !best.empty && best.bent < best.tiles.length*.05)break;
     }
-    tiles.push(...best.tiles); holes.push(...best.holes); queue = best.left; tops = best.tops; empty += best.empty; bent += best.bent;
+    queue = best.left; tops = best.tops;
+    yield best;
   }
-  return { columns, tiles, holes, empty, bent };
 }
 // The rare spot nothing fits is covered by the neighbour that has to grow least. It lies behind the others, so only the spot shows more of it.
-function coverHoles({ tiles, holes }) {
+function coverHoles(tiles, holes) {
   for(const hole of holes) {
     let best = null, least = Infinity;
     for(const tile of tiles) {
@@ -113,21 +113,37 @@ function coverHoles({ tiles, holes }) {
     }
     if(best)Object.assign(best.tile, { x: best.x, y: best.y, width: best.width, height: best.height, behind: true });
   }
-  return tiles;
+}
+// Only as much of the wall is worked out as is asked for, so a library of thousands opens as fast as a small one.
+// The last section stays open until the next one is placed, because its posters may still have to cover a spot there.
+function growing(columns, parts) {
+  const tiles = [];
+  let open = [], complete = false;
+  const grow = () => {
+    const { value: part, done } = parts.next();
+    if(part)coverHoles([...open, ...part.tiles], part.holes);
+    tiles.push(...open);
+    open = part ? part.tiles : []; complete = done;
+  };
+  return {
+    columns,
+    tile(i) { while(!complete && tiles.length <= i)grow(); return tiles[i]; },
+    get tiles() { while(!complete)grow(); return tiles; }
+  };
 }
 const recent = new Map();
-// Returns the number of columns and the tiles in the order they are placed. Close to the usual column width, the count that fits these films best is used.
+// Returns the number of columns and the tiles in the order they are placed, one by one with `tile` or all with `tiles`. Close to the usual column width, the count that fits these films best is used.
 function packWall(films, rating, width = 0) {
   const steps = films.map(film => stepOf(rating(film))), usual = Math.max(FEWEST, Math.round((width || 700)/COLUMN)), key = `${usual}:${steps.join('')}`;
   if(recent.has(key))return recent.get(key);
   const sample = steps.slice(0, 50);
   let columns = usual, lowest = Infinity;
   for(let i=0;i<13;i++) {
-    const count = Math.round(usual*(1+Math.ceil(i/2)*(i%2 ? 1 : -1)*.02)), { empty, bent } = fill(sample, count, 4), score = empty/count*10+bent/(sample.length || 1)*30+i*.05;
+    const count = Math.round(usual*(1+Math.ceil(i/2)*(i%2 ? 1 : -1)*.02)), tried = [...sections(sample, count, 4)], empty = tried.reduce((sum, part) => sum+part.empty, 0), bent = tried.reduce((sum, part) => sum+part.bent, 0), score = empty/count*10+bent/(sample.length || 1)*30+i*.05;
     if(score < lowest) { lowest = score; columns = count; }
     if(!empty && bent < sample.length*.04)break;
   }
-  const wall = { columns, tiles: coverHoles(fill(steps, columns, 32)) };
+  const wall = growing(columns, sections(steps, columns, 32));
   if(recent.size > 7)recent.delete(recent.keys().next().value);
   recent.set(key, wall);
   return wall;

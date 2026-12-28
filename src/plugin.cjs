@@ -1,7 +1,7 @@
 const { Plugin, PluginSettingTab, Setting, Menu, Modal, ItemView, MarkdownRenderChild, Notice, Platform, requestUrl, requireApiVersion, setIcon } = require('obsidian');
 const { EditorView } = require('@codemirror/view');
 const { inflateSync } = require('./inflate.mjs');
-const { INTRO, parseDiary, changeDiary, findFilm, renderDiary, today } = require('./diary.cjs');
+const { INTRO, parseDiary, changeDiary, diaryFinder, renderDiary, today } = require('./diary.cjs');
 const { FilmNotes, SHELF, filmNote, noteName, renderNoteButton } = require('./film-notes.cjs');
 const NoteSuggest = require('./note-suggest.cjs');
 const { packWall, wallRating } = require('./wall.cjs');
@@ -528,6 +528,13 @@ function blockOptions(source) {
   }
   return { options: Object.keys(options).length ? options : null, wrong };
 }
+// A scrollbar that comes and goes does not count as a change in width.
+const sameWidth = (a, b) => Math.abs(a-b) <= 24;
+// Emptying a page to draw it again would make it short for a moment, and the browser would scroll up.
+function holdHeight(el, draw) {
+  el.style.minHeight = `${el.offsetHeight || 0}px`;
+  try { draw(); } finally { el.style.minHeight = ''; }
+}
 class LibraryBlock extends MarkdownRenderChild {
   constructor(el, plugin, source = '') {
     super(el);
@@ -586,34 +593,35 @@ class LibraryBlock extends MarkdownRenderChild {
   updateDiary() { for(const view of [this, ...this.windows])for(const draw of view.diarySections)draw(); }
   // Switches note buttons on screen between creating and opening.
   updateNotes() { for(const view of [this, ...this.windows])for(const mark of view.noteMarks)mark.draw(); }
-  // Rebuilds everything for new data and stays at the same place in the page.
-  redraw() {
-    let page = this.containerEl;
-    while(page && !page.scrollTop)page = page.parentElement;
-    const top = page?.scrollTop;
-    this.render();
-    if(page && page.scrollTop !== top)page.scrollTop = top;
-  }
   // Rebuilds everything, then puts the cursor back in the field being typed in.
   render() {
     const root = this.containerEl, active = root.ownerDocument.activeElement;
     const label = active !== root && root.contains(active) ? active.getAttribute('aria-label') : null;
     const { selectionStart, selectionEnd } = label ? active : {};
-    this.build();
+    this.keepNearby(); holdHeight(root, () => this.build());
     const field = label && [...root.querySelectorAll('[aria-label]')].find(el => el.getAttribute('aria-label') === label);
     if(!field)return;
     field.focus({ preventScroll: true });
     if(typeof selectionStart === 'number')field.setSelectionRange(selectionStart, selectionEnd);
   }
+  // Drawing again only takes the films down to the bottom of the window. The ones further on are added again while scrolling.
+  keepNearby() {
+    const list = this.list;
+    if(!(this.drawn > LIST_BATCH) || !list?.offsetHeight || list.children.length !== this.drawn)return;
+    const bottom = list.ownerDocument.defaultView.innerHeight;
+    let last = this.drawn-1;
+    while(last > 0 && list.children[last].getBoundingClientRect().top > bottom)last--;
+    this.drawn = Math.min(this.drawn, last+1+LIST_BATCH);
+  }
   // Draws the first films and adds the rest while scrolling, so "All" stays fast with thousands of films.
   // `keep` redraws as many as were already on screen, which holds the scroll position.
   fillList(list, films, add, keep) {
-    this.listObserver?.disconnect(); this.listObserver = null;
+    this.listObserver?.disconnect(); this.listObserver = null; this.list = list;
     const Observer = list.ownerDocument.defaultView?.IntersectionObserver;
     let drawn = 0;
     const more = count => {
       const end = Math.min(films.length, drawn+count);
-      while(drawn < end)add(films[drawn++]);
+      while(drawn < end)add(films.at(drawn++));
       this.drawn = drawn;
       if(drawn === films.length)return;
       // A film before the end loads the next batch early; the last one covers jumping straight to the bottom.
@@ -622,25 +630,41 @@ class LibraryBlock extends MarkdownRenderChild {
     if(Observer)this.listObserver = new Observer(entries => {
       if(!entries.some(entry => entry.isIntersecting))return;
       this.listObserver.disconnect(); more(LIST_BATCH);
-    });
+    }, { scrollMargin: '1000px' }); // Starts before the end is in view, so posters have time to load.
     more(Observer ? Math.max(LIST_BATCH, keep ? this.drawn || 0 : 0) : films.length);
   }
-  // Works out where every film goes on the wall and returns them in that order. The wall is packed again when its width changes.
+  // Places the wall again for a new width, and keeps the film at the top of the window where it is.
+  repack(list, draw, width) {
+    const box = el => el.getBoundingClientRect(), { page, above, width: before } = sameWidth(this.scrolled?.width, width) ? this.scrolled : {}, drawn = this.drawn;
+    // The posters have already grown or shrunk with the wall, so what was at the top is now this far down.
+    const down = above*list.clientWidth/before, first = above > 0 ? [...list.children].findIndex(card => box(card).bottom-box(list).top > down) : -1;
+    this.keepNearby();
+    if(first > 0)this.drawn = Math.min(drawn, Math.max(this.drawn, first+4*LIST_BATCH));
+    holdHeight(list, () => draw(true));
+    if(first > 0 && list.children[first])page.scrollTop += box(list.children[first]).top-Math.max(0, box(page).top);
+  }
+  // Returns the films in the order they go on the wall, working out the place of each when it is drawn. The wall is packed again when its width changes.
   packFilms(list, films, rating, redraw) {
-    const width = list.clientWidth, { columns, tiles } = packWall(films, rating, width), Observer = list.ownerDocument.defaultView?.ResizeObserver;
-    this.tiles = new Map(tiles.map(tile => [films[tile.index], tile]));
-    list.style.setProperty('--lb-wall-columns', String(columns));
+    const width = list.clientWidth, wall = packWall(films, rating, width), Observer = list.ownerDocument.defaultView?.ResizeObserver;
+    this.tiles = new Map();
+    list.style.setProperty('--lb-wall-columns', String(wall.columns));
     this.wallObserver?.disconnect();
     if(Observer) {
       let waiting;
-      this.wallObserver = new Observer(() => {
+      const resized = new Observer(() => {
         clearTimeout(waiting);
-        // Only a real change counts: a scrollbar that comes and goes must not start this over.
-        if(list.clientWidth && Math.abs(list.clientWidth-width) > 24)waiting = setTimeout(() => { if(list.isConnected)redraw(); }, width ? 120 : 0);
+        if(list.clientWidth && !sameWidth(list.clientWidth, width))waiting = setTimeout(() => { if(list.isConnected)redraw(width); }, width ? 120 : 0);
       });
-      this.wallObserver.observe(list);
+      resized.observe(list);
+      // How far the wall is scrolled is kept from before a change in width, because a page that gets shorter scrolls by itself.
+      const listening = new AbortController();
+      list.ownerDocument.addEventListener('scroll', ({ target }) => {
+        const page = target.scrollingElement || target;
+        if(page.contains(list) && sameWidth(list.clientWidth, width))this.scrolled = { page, width: list.clientWidth, above: Math.max(0, page.getBoundingClientRect().top)-list.getBoundingClientRect().top };
+      }, { signal: listening.signal, capture: true, passive: true });
+      this.wallObserver = { disconnect: () => { resized.disconnect(); listening.abort(); } };
     }
-    return tiles.map(tile => films[tile.index]);
+    return { length: films.length, at: i => { const tile = wall.tile(i), film = films[tile.index]; this.tiles.set(film, tile); return film; } };
   }
   build() {
     const p = this.plugin, root = this.containerEl;
@@ -878,7 +902,7 @@ class LibraryBlock extends MarkdownRenderChild {
       previous.disabled=this.page===0;next.disabled=this.page===pages-1;
       if(pageSelect.options.length!==pages){pageSelect.empty();for(let i=0;i<pages;i++)pageSelect.createEl('option',{value:String(i),text:String(i+1)});}
       pageSelect.value=String(this.page);totalLabel.textContent=`of ${pages}`;
-      this.fillList(list, this.layout === 'wall' ? this.packFilms(list, visible, this.plugin.settings.wallSize === 'average' ? film => film.average : wallRating(films), () => draw(true)) : visible, film => grid ? this.filmCard(list, film, true) : this.filmRow(list, film, true), keep);
+      this.fillList(list, this.layout === 'wall' ? this.packFilms(list, visible, this.plugin.settings.wallSize === 'average' ? film => film.average : wallRating(films), width => this.repack(list, draw, width)) : visible, film => grid ? this.filmCard(list, film, true) : this.filmRow(list, film, true), keep);
     };
     const changePage=value=>{this.page=value;draw();(grid ? filters : heading).scrollIntoView?.({block:'start'});};
     previous.addEventListener('click',()=>changePage(this.page-1));
@@ -930,17 +954,17 @@ class LibraryBlock extends MarkdownRenderChild {
     card.createDiv({ text: film.title, cls: 'lb-card-title', attr: { title: film.title } });
     const meta = card.createDiv({ cls: 'lb-card-meta' });
     if(film.year != null)meta.createSpan({ text: String(film.year) });
-    if(own && film.reviews?.length)setIcon(meta.createSpan({ cls: 'lb-card-icon', attr: { title: 'Reviewed' } }), 'message-square-text');
+    // Most films need few of these icons and the wall shows none, so each is only made once it is needed.
+    const wall = list.classList.contains('lb-wall'), show = (el, icon, shown) => { el.hidden = !shown; if(shown && !wall && !el.childElementCount)setIcon(el, icon); };
+    if(own && film.reviews?.length)show(meta.createSpan({ cls: 'lb-card-icon', attr: { title: 'Reviewed' } }), 'message-square-text', true);
     if(own && p.settings.privateDiary) {
       const lock = meta.createSpan({ cls: 'lb-card-icon', attr: { title: 'In your private diary' } });
-      setIcon(lock, 'lock');
-      const draw = () => { lock.hidden = !p.diaryEntries(film).length; };
+      const draw = () => show(lock, 'lock', p.diaryEntries(film).length > 0);
       this.diarySections.push(draw); draw();
     }
     const written = meta.createSpan({ cls: 'lb-card-icon', attr: { title: 'Has a note' } });
-    setIcon(written, 'file-text');
     const mark = () => {
-      written.hidden = !p.filmNote(film);
+      show(written, 'file-text', Boolean(p.filmNote(film)));
       // The label replaces everything inside the card for screen readers, so it also says what the icons show.
       const facts = [!written.hidden && 'has a note', own && film.reviews?.length && 'reviewed', own && p.settings.privateDiary && p.diaryEntries(film).length && 'in your private diary'].filter(Boolean);
       card.setAttribute('aria-label', [label, ...facts].join(', '));
@@ -1143,7 +1167,7 @@ class LibraryBlock extends MarkdownRenderChild {
       // The picked film stays on screen while the list below it is redrawn.
       this.noteMarks = this.noteMarks.filter(mark => pickArea.contains(mark.el));
       if(!filtered.length)list.createDiv({ text: 'No films found.', cls: 'lb-empty' });
-      this.fillList(list, this.layout === 'wall' ? this.packFilms(list, visible, film => film.average, () => draw(true)) : visible, film => grid ? this.filmCard(list, film, false) : this.filmRow(list, film, false), keep);
+      this.fillList(list, this.layout === 'wall' ? this.packFilms(list, visible, film => film.average, width => this.repack(list, draw, width)) : visible, film => grid ? this.filmCard(list, film, false) : this.filmRow(list, film, false), keep);
       navigation.hidden = pages === 1; previous.disabled = this.page === 0; next.disabled = this.page === pages-1;
       position.textContent = `Page ${this.page+1} of ${pages}`;
     };
@@ -1263,7 +1287,7 @@ function blockAtCursor(editor) {
 }
 module.exports = class LetterboxdLibrary extends Plugin {
   async onload() {
-    this.unloaded=false; this.blocks = new Set(); this.besties = new Besties(this, { pool, image: smallPoster }); this.openFiles = new WeakMap(); this.filmNotes = new FilmNotes(this.app); this.diary = parseDiary(''); this.diaryDrafts = new Map(); this.syncing = false; this.error = ''; this.progress = '';
+    this.unloaded=false; this.blocks = new Set(); this.besties = new Besties(this, { pool, image: smallPoster }); this.openFiles = new WeakMap(); this.filmNotes = new FilmNotes(this.app); this.findInDiary = diaryFinder(parseDiary('')); this.diaryDrafts = new Map(); this.syncing = false; this.error = ''; this.progress = '';
     const saved = await this.loadData().catch(() => { new Notice('Letterboxd Library data could not be read. Open List history to restore a backup.'); return null; }) || {};
     this.useSaved(saved);
     // Later changes back up the lists before replacing them, so starting up only has to when there is no history yet.
@@ -1391,12 +1415,12 @@ module.exports = class LetterboxdLibrary extends Plugin {
   }
   activeFilms() { return this.data.username === this.settings.username ? this.data.films : []; }
   activeWatchlist() { const list=this.data.watchlist; return list && list.username === this.settings.username && Array.isArray(list.films) ? list.films : []; }
-  diaryEntries(film) { return findFilm(this.diary, film, filmUrl(film))?.entries || []; }
+  diaryEntries(film) { return this.findInDiary(film, filmUrl(film))?.entries || []; }
   async loadDiary() {
     const file = this.settings.privateDiary ? this.app.vault.getAbstractFileByPath(this.settings.diaryPath) : null;
     const diary = parseDiary(file ? await this.app.vault.read(file) : '');
     if(this.unloaded)return;
-    this.diary = diary;
+    this.findInDiary = diaryFinder(diary);
     for(const block of this.blocks) block.updateDiary();
   }
   // Adds an entry (no previous), replaces one, or removes one (no next).
@@ -1479,7 +1503,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
     const file = this.app.vault.getAbstractFileByPath(path) || await this.createNote(path, `${INTRO}\n`);
     await this.app.workspace.getLeaf(false).openFile(file);
   }
-  redraw() { for(const block of this.blocks) block.redraw(); }
+  redraw() { for(const block of this.blocks) block.render(); }
   // Progress, syncing and copying only change the status line and buttons, so the film list is left in place (and keeps its scroll).
   updateStatus() { for(const block of this.blocks) block.updateStatus(); }
   enqueueSave(task) {

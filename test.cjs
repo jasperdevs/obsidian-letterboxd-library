@@ -253,6 +253,7 @@ test('every half star has its own poster size on the wall, and no spot is left e
   let seed = 7; const random = () => (seed = seed*16807%2147483647)/2147483647;
   const mixed = Array.from({ length: 200 }, () => ({ rating: random() < .15 ? null : Math.ceil(random()*10)/2 }));
   const lists = { mixed, sorted: [...mixed].sort((a, b) => (b.rating || 0)-(a.rating || 0)), same: Array(50).fill(0).map(() => ({ rating: 5 })), low: Array(50).fill(0).map(() => ({ rating: .5 })), unrated: Array(30).fill(0).map(() => ({})), odd: [{ rating: 9 }, { rating: 0 }, { rating: NaN }], one: [{ rating: 3 }], none: [] };
+  for(let count=2;count<16;count++)lists[`few ${count}`] = mixed.slice(count*9, count*10);
   for(const [name, films] of Object.entries(lists))for(const width of [0, 150, 343, 820, 1600]) {
     const { columns, tiles } = packWall(films, film => film.rating, width), wall = new Set(), bottoms = Array(columns).fill(0);
     assert.deepEqual(tiles.map(tile => tile.index).sort((a, b) => a-b), films.map((_, i) => i), `${name} shows every film once`);
@@ -266,6 +267,9 @@ test('every half star has its own poster size on the wall, and no spot is left e
     }
     // Between two posters in a column there is always a poster. Only a last row can end before the right edge.
     for(let x=0;x<columns;x++)for(let y=0;y<bottoms[x];y++)assert.ok(wall.has(y*1000+x), `${name} has a gap at ${x},${y} when ${width} wide`);
+    // A few films start at the left and end where they run out, without a hole between them.
+    const end = bottoms.findLastIndex(bottom => bottom > 0);
+    assert.ok(bottoms.slice(0, end+1).every(bottom => bottom > 0), `${name} has no hole in its first row at ${width}`);
     if(films.length)assert.ok(tiles.every((tile, i) => Math.abs(tile.index-i) < 60), `${name} keeps close to its order`);
   }
 });

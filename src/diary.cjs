@@ -21,14 +21,14 @@ function today() {
   return `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
 }
 function parseDiary(markdown) {
-  const intro = [], films = [];
+  const intro = [], films = [], known = new Map();
   let film = null, entry = null;
   for(const line of markdown.split(/\r?\n/)) {
     const heading = FILM.exec(line), dated = film && ENTRY.exec(line);
     if(heading) {
       const [, title, , url] = heading, year = yearText({ year: heading[2] });
-      film = films.find(f => f.title === title && f.year === year && f.url === url);
-      if(!film)films.push(film = { title, year, url, entries: [] });
+      film = known.get(line);
+      if(!film) { films.push(film = { title, year, url, entries: [] }); known.set(line, film); }
       entry = null;
     } else if(dated)film.entries.push(entry = { date: dated[1], lines: [] });
     else if(!film)intro.push(line);
@@ -53,10 +53,11 @@ function diaryMarkdown({ intro, films }) {
   return `${parts.filter(Boolean).join('\n\n')}\n`;
 }
 // Matches by link first. Title and year cover films whose link changed from an export's short link to a film page.
-function findFilm(diary, film, url) {
+// `find` narrows the films to those with a link or title, for a diary that is asked about every film on screen.
+function findFilm(diary, film, url, find = () => diary.films) {
   const isPage = value => value.includes('/film/');
-  return diary.films.find(f => url && f.url === url)
-    || [f => f.year === yearText(film), f => !f.year || !yearText(film)].map(sameYear => diary.films.find(f => f.title === film.title && sameYear(f) && (!f.url || !url || isPage(f.url) !== isPage(url)))).find(Boolean);
+  return url && find('url', url).find(f => f.url === url)
+    || [f => f.year === yearText(film), f => !f.year || !yearText(film)].map(sameYear => find('title', film.title).find(f => f.title === film.title && sameYear(f) && (!f.url || !url || isPage(f.url) !== isPage(url)))).find(Boolean);
 }
 // Returns the note with one entry added (no previous), replaced, or removed (no next).
 function changeDiary(markdown, film, url, previous, next) {
@@ -136,4 +137,10 @@ function renderDiary(parent, block, film, { open = false, note = '' } = {}) {
   draw();
 }
 
-module.exports = { INTRO, parseDiary, changeDiary, findFilm, renderDiary, today };
+// Finds films in a diary that has been read and will not change, without going through all of it each time.
+function diaryFinder(diary) {
+  const groups = { url: new Map(), title: new Map() };
+  for(const film of diary.films)for(const [key, group] of Object.entries(groups)) { if(!group.has(film[key]))group.set(film[key], []); group.get(film[key]).push(film); }
+  return (film, url) => findFilm(diary, film, url, (key, value) => groups[key].get(value) || []);
+}
+module.exports = { INTRO, parseDiary, changeDiary, findFilm, diaryFinder, renderDiary, today };

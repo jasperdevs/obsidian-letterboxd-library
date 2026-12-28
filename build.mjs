@@ -8,7 +8,7 @@ await build({
   format: 'cjs',
   target: ['es2020'],
   external: ['obsidian', '@codemirror/view'],
-  minify: false,
+  minify: true, // Starts faster, above all on phones. The readable source is in src.
   sourcemap: false,
   legalComments: 'eof'
 });
