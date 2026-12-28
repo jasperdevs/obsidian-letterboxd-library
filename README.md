@@ -42,6 +42,8 @@ limit: 6
 
 `tab` is `library`, `watchlist` or `stats`, `search` takes anything the search box does, `limit` is how many films to show, and `layout` is `list` or `grid`. All are optional.
 
+**Film shelf** in the settings opens a wall of posters for your film notes, made with Obsidian Bases (Obsidian 1.9.10 or newer). New notes can also link directors and cast, and keep their poster in your vault for offline use. Both are off by default.
+
 **Private diary** (off by default) is for short dated entries under each film, all saved together in one note.
 
 **Besties** finds people who share 1, 2, 3 or all 4 of your favorite films. Tabs you do not use can be turned off in the settings.

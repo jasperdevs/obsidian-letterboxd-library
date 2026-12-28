@@ -158,5 +158,6 @@ class AbstractInputSuggest { constructor(_app, inputEl) { this.inputEl = inputEl
 module.exports = {
   EditorView: { scrollHandler: { of() {} } }, app, Plugin, PluginSettingTab, Setting, Menu, Modal, ItemView, MarkdownRenderChild, AbstractInputSuggest, Notice, setIcon,
   Platform: { get isMobile() { return innerWidth < 640; } },
+  requireApiVersion: () => false,
   requestUrl: async () => ({ status: 503, text: '' })
 };

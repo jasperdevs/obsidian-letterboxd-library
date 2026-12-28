@@ -1,8 +1,8 @@
-const { Plugin, PluginSettingTab, Setting, Menu, Modal, ItemView, MarkdownRenderChild, Notice, Platform, requestUrl, setIcon } = require('obsidian');
+const { Plugin, PluginSettingTab, Setting, Menu, Modal, ItemView, MarkdownRenderChild, Notice, Platform, requestUrl, requireApiVersion, setIcon } = require('obsidian');
 const { EditorView } = require('@codemirror/view');
 const { inflateSync } = require('./inflate.mjs');
 const { INTRO, parseDiary, changeDiary, findFilm, renderDiary, today } = require('./diary.cjs');
-const { FilmNotes, filmNote, noteName, renderNoteButton } = require('./film-notes.cjs');
+const { FilmNotes, SHELF, filmNote, noteName, renderNoteButton } = require('./film-notes.cjs');
 const NoteSuggest = require('./note-suggest.cjs');
 const { searchFilms, prepareSearch } = require('./search.cjs');
 const { insights, topNames, renderGroups } = require('./insights.cjs');
@@ -12,7 +12,9 @@ const pageSize = value => PAGE_SIZES.includes(value) ? value : 50;
 const LIBRARY_VIEW = 'letterboxd-library-view';
 // Every tab except the library can be turned off: tab, name, setting.
 const OPTIONAL_TABS = [['watchlist','Watchlist','showWatchlist'],['stats','Stats','showStats'],['besties','Besties','showBesties']];
-const DEFAULT_SETTINGS = { showWatchlist: true, showStats: true, showBesties: true, username: '', notePath: 'Letterboxd.md', showPosters: true, refreshBeforeCopy: true, pageSize: 50, layout: 'grid', privateDiary: false, diaryPath: 'Letterboxd private diary.md', filmNotesFolder: 'Film notes' };
+const DEFAULT_SETTINGS = { showWatchlist: true, showStats: true, showBesties: true, username: '', notePath: 'Letterboxd.md', showPosters: true, refreshBeforeCopy: true, pageSize: 50, layout: 'grid', privateDiary: false, diaryPath: 'Letterboxd private diary.md', filmNotesFolder: 'Film notes', linkPeople: false, savePosters: false };
+// Bases, which the film shelf is made of, arrived in this version of Obsidian.
+const BASES_VERSION = '1.9.10';
 const REQUEST_CONCURRENCY = 6;
 const REQUEST_TIMEOUT = 30000;
 const METADATA_MAX_AGE = 30*86400000;
@@ -927,7 +929,8 @@ class LibraryBlock extends MarkdownRenderChild {
       const line = caption.createDiv({ cls: 'lb-film-meta' });
       names.forEach((name, i) => {
         line.append(i ? ', ' : label);
-        line.createEl('button', { text: name, cls: 'lb-link', attr: { 'aria-label': `Show your films: ${name}` } }).addEventListener('click', () => this.browse(`${field}:"${name}"`));
+        // A link, because buttons cannot wrap like the text around them.
+        line.createEl('a', { text: name, href: '#', cls: 'lb-link', attr: { 'aria-label': `Show your films: ${name}` } }).addEventListener('click', event => { event.preventDefault(); this.browse(`${field}:"${name}"`); });
       });
     }
     if(!open)renderNoteButton(info, this, film);
@@ -1107,6 +1110,9 @@ function renderSettings(el, p, close) {
       };
       input.inputEl.addEventListener('change', commit);
     });
+    if(requireApiVersion(BASES_VERSION))new Setting(el).setName('Film shelf').setDesc('A wall of posters for all your film notes, which you can sort and filter.').addButton(button => button.setButtonText('Open shelf').onClick(() => { close(); p.openShelf(); }));
+    new Setting(el).setName('Link people in film notes').setDesc('New notes link directors and cast, so each name can have its own page.').addToggle(toggle => toggle.setValue(p.settings.linkPeople).onChange(value => p.saveSettings({ linkPeople: value })));
+    new Setting(el).setName('Save posters with film notes').setDesc('New notes keep their poster in your vault, so it shows offline.').addToggle(toggle => toggle.setValue(p.settings.savePosters).onChange(value => p.saveSettings({ savePosters: value })));
     new Setting(el).setName('Private diary').setDesc('Optional. Short dated entries, all kept in one note and never sent to Letterboxd. For a full note per film, use Create note.').addToggle(toggle => toggle.setValue(p.settings.privateDiary).onChange(async value => { await p.saveSettings({ privateDiary: value }); renderSettings(el, p, close); }));
     if(p.settings.privateDiary)noteSetting('Private diary note', 'The note your diary is saved in. Pick one or type a new path to move it.', 'diaryPath', path => p.setDiaryPath(path))
       .addButton(button => button.setButtonText('Open diary').onClick(() => { close(); p.openDiary(); }));
@@ -1136,6 +1142,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
     this.addCommand({ id: 'open-library', name: 'Open library', callback: () => this.openView() });
     this.addCommand({ id: 'open-library-note', name: 'Open library note', callback: () => this.openNote() });
     this.addCommand({ id: 'open-private-diary', name: 'Open private diary', checkCallback: checking => { if(!this.settings.privateDiary)return false; if(!checking)this.openDiary(); return true; } });
+    if(requireApiVersion(BASES_VERSION))this.addCommand({ id: 'open-film-shelf', name: 'Open film shelf', callback: () => this.openShelf() });
     this.addCommand({ id: 'refresh-library', name: 'Refresh library', callback: () => this.refresh() });
     this.addCommand({ id: 'export-library', name: 'Export library as CSV', callback: () => this.showExportOptions() });
     this.addCommand({ id: 'import-library', name: 'Import export', callback: () => this.chooseImport() });
@@ -1153,7 +1160,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
     this.registerEvent(this.app.workspace.on('layout-change', () => this.settleOpened()));
     const vault = this.app.vault;
     for(const name of ['create','modify','delete'])this.registerEvent(vault.on(name, file => { if(file.path === this.settings.diaryPath)this.loadDiary(); }));
-    this.registerEvent(vault.on('rename', (file, oldPath) => { if(oldPath === this.settings.diaryPath)this.saveSettings({ diaryPath: file.path }); if(oldPath === this.settings.notePath)this.saveSettings({ notePath: file.path }); }));
+    this.registerEvent(vault.on('rename', (file, oldPath) => { if(oldPath === this.settings.diaryPath)this.saveSettings({ diaryPath: file.path }); if(oldPath === this.settings.notePath)this.saveSettings({ notePath: file.path }); if(oldPath === this.settings.shelfPath)this.saveSettings({ shelfPath: file.path }); }));
     const notesChanged = (path, frontmatter) => { if(this.filmNotes.changed(path, frontmatter))for(const block of this.blocks)block.updateNotes(); };
     this.registerEvent(this.app.metadataCache.on('changed', (file, _text, cache) => notesChanged(file.path, cache?.frontmatter)));
     this.registerEvent(vault.on('delete', file => notesChanged(file.path)));
@@ -1275,7 +1282,30 @@ module.exports = class LetterboxdLibrary extends Plugin {
       path = `${base} ${suffix++}.md`;
     }
     const poster = this.settings.showPosters ? smallPoster(film.poster, 600, 900) : null;
-    return this.createNote(path, filmNote(film, { url, poster, reviews: film.reviews?.length ? mergeReviews([], film.reviews) : [] }));
+    const image = poster && this.settings.savePosters ? await this.savePoster(poster, path) : null;
+    return this.createNote(path, filmNote(film, { url, poster, image, linkPeople: this.settings.linkPeople, reviews: film.reviews?.length ? mergeReviews([], film.reviews) : [] }));
+  }
+  // Saves a poster under the name of its note. Returns nothing when it cannot, and the note then uses the online poster.
+  async savePoster(url, notePath) {
+    try {
+      const { vault } = this.app, image = notePath.replace(/([^/]+)\.md$/, 'Posters/$1.jpg');
+      if(await vault.adapter.exists(image))return image;
+      const response = await request({ url, throw: false });
+      if(response.status !== 200)return null;
+      await this.createFolders(image);
+      await vault.createBinary(image, response.arrayBuffer);
+      return image;
+    } catch { return null; }
+  }
+  // Opens the shelf, making it the first time. Changes made to it are kept.
+  async openShelf() {
+    try {
+      const path = `${validFolder(this.settings.filmNotesFolder)}/Film shelf.base`.replace(/^\//, '');
+      const known = this.settings.shelfPath && this.app.vault.getAbstractFileByPath(this.settings.shelfPath) || this.app.vault.getAbstractFileByPath(path);
+      const file = known || await this.createNote(path, SHELF);
+      if(!known)await this.saveSettings({ shelfPath: file.path });
+      await this.app.workspace.getLeaf('tab').openFile(file);
+    } catch { new Notice('Could not open the film shelf.'); }
   }
   async openDiary() {
     const path = validNotePath(this.settings.diaryPath);

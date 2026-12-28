@@ -14,16 +14,55 @@ function property(name, value) {
   if(Array.isArray(value))return value.length ? `${name}:\n${value.map(item => `  - ${JSON.stringify(item)}`).join('\n')}` : null;
   return value == null ? null : `${name}: ${JSON.stringify(value)}`;
 }
-function filmNote(film, { url, poster, reviews = [] }) {
+// A shelf is an Obsidian base: posters of every film note, as cards or a table.
+const SHELF = `filters:
+  and:
+    - '!note.letterboxd.isEmpty()'
+properties:
+  file.name:
+    displayName: Film
+  note.directors:
+    displayName: Directors
+  note.year:
+    displayName: Year
+  note.runtime:
+    displayName: Minutes
+  note.rating:
+    displayName: Your rating
+  note.letterboxd_rating:
+    displayName: Letterboxd
+views:
+  - type: cards
+    name: Posters
+    image: note.cover
+    imageAspectRatio: 1.5
+    order:
+      - file.name
+      - note.rating
+  - type: table
+    name: Table
+    order:
+      - file.name
+      - note.directors
+      - note.year
+      - note.runtime
+      - note.rating
+      - note.letterboxd_rating
+`;
+const personLink = name => `[[${name.replace(/[[\]|#^\\/:]/g, ' ').replace(/\s+/g, ' ').trim()}]]`;
+// `image` is a poster saved in the vault, used instead of the online one.
+function filmNote(film, { url, poster, image, linkPeople = false, reviews = [] }) {
+  const people = names => linkPeople ? names?.map(personLink) : names;
   const properties = [
-    property('title', film.title), property('year', film.year), property('directors', film.directors), property('cast', film.actors),
+    property('title', film.title), property('year', film.year), property('directors', people(film.directors)), property('cast', people(film.actors)),
     property('genres', film.genres), property('countries', film.countries), property('runtime', film.runtime),
     // Left empty when unrated, so it can be filled in by hand.
     film.rating == null ? 'rating:' : property('rating', film.rating),
-    property('letterboxd_rating', film.average), property('watched', film.watched), property('letterboxd', url), property('cover', poster)
+    property('letterboxd_rating', film.average), property('watched', film.watched), property('letterboxd', url), property('cover', image ? `[[${image}]]` : poster)
   ].filter(Boolean);
   const parts = [`---\n${properties.join('\n')}\n---`];
-  if(poster)parts.push(`![Poster|230](${poster})`);
+  if(image)parts.push(`![[${image}|230]]`);
+  else if(poster)parts.push(`![Poster|230](${poster})`);
   parts.push('## Notes\n\n');
   if(reviews.length)parts.push(reviews.length === 1 ? '## My review' : '## My reviews');
   for(const { text, watchedDate } of reviews)parts.push([...(watchedDate ? [`Watched ${watchedDate}`, ''] : []), ...text.split(/\r?\n/)].map(line => `> ${line}`.trimEnd()).join('\n'));
@@ -82,4 +121,4 @@ function renderNoteButton(parent, block, film, { full = false, onOpen } = {}) {
   draw();
 }
 
-module.exports = { FilmNotes, filmNote, noteName, renderNoteButton };
+module.exports = { FilmNotes, SHELF, filmNote, noteName, renderNoteButton };

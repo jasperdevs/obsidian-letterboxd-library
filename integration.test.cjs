@@ -109,7 +109,7 @@ function harness({mobile=false}={}) {
     setValue(value) {this.inputEl.value=value;}
     close() {}
   }
-  const api = { Platform: {isMobile:mobile}, AbstractInputSuggest, Plugin, PluginSettingTab: SettingsTab, Setting, Menu, Modal, ItemView, MarkdownRenderChild: Child,
+  const api = { requireApiVersion: () => app.bases !== false, Platform: {isMobile:mobile}, AbstractInputSuggest, Plugin, PluginSettingTab: SettingsTab, Setting, Menu, Modal, ItemView, MarkdownRenderChild: Child,
     Notice: class { constructor(message) { notices.push(message); } },
     setIcon: (el, icon) => { el.dataset.icon = icon; },
     requestUrl: async ({ url }) => { requests.push(url); const response = routes.get(url); if (!response) return { status: 403, text: 'blocked' }; return typeof response === 'function' ? response() : response; }
@@ -573,9 +573,24 @@ test('names in the film window show your films with them, and rewatches are coun
   Object.assign(a,{directors:['Ann Lee'],actors:['A','B','C','D','E'],genres:['Drama'],watched:['2026-01-02','2025-01-02','2024-01-01']});b.directors=['Someone'];
   h.plugin.data.films=[...h.plugin.data.films];const root=h.render();
   rowOf(root,'Alpha').querySelector('button.lb-film-title').click();const content=h.app.modal.contentEl;assert.match(content.textContent,/Directed by Ann LeeWith A, B, C, DDrama/);
-  buttonOf(content,'Ann Lee').click();assert.equal(h.app.modal.closed,true);assert.equal(root.querySelector('input[type=search]').value,'director:"Ann Lee"');assert.equal(root.querySelectorAll('.lb-film').length,1);
+  [...content.querySelectorAll('a.lb-link')].find(a=>a.textContent==='Ann Lee').click();assert.equal(h.app.modal.closed,true);assert.equal(root.querySelector('input[type=search]').value,'director:"Ann Lee"');assert.equal(root.querySelectorAll('.lb-film').length,1);
   buttonOf(root,'Stats').click();assert.match(root.querySelector('.lb-overview').textContent,/1Rewatched/);assert.match(root.textContent,/Most watchedAlpha3 times/);
   assert.deepEqual(h.core.searchFilms(h.plugin.data.films,'rewatched').films.map(f=>f.title),['Alpha']);
+});
+test('film notes can link people and keep their poster offline, and fall back to the online poster',async()=>{
+  const h=await loaded(),alpha=h.plugin.data.films.find(f=>f.title==='Alpha'),beta=h.plugin.data.films.find(f=>f.title==='Beta');Object.assign(alpha,{directors:['Ann [A] Lee'],actors:['Bo']});
+  await h.plugin.saveSettings({linkPeople:true,savePosters:true});h.app.vault.createBinary=async(p,data)=>{h.files.set(p,data);};
+  h.routes.set('https://a.ltrbxd.com/example-0-600-0-900-crop.jpg',{status:200,arrayBuffer:'jpg'});await h.plugin.openFilmNote(alpha);
+  const note=h.files.get('Film notes/Alpha (2020).md');assert.match(note,/directors:\n  - "\[\[Ann A Lee\]\]"\ncast:\n  - "\[\[Bo\]\]"/);
+  assert.match(note,/cover: "\[\[Film notes\/Posters\/Alpha \(2020\)\.jpg\]\]"\n---\n\n!\[\[Film notes\/Posters\/Alpha \(2020\)\.jpg\|230\]\]/);assert.equal(h.files.get('Film notes/Posters/Alpha (2020).jpg'),'jpg');
+  h.routes.delete('https://a.ltrbxd.com/example-0-600-0-900-crop.jpg');await h.plugin.openFilmNote(beta);assert.match(h.files.get('Film notes/Beta (2021).md'),/!\[Poster\|230\]\(https:/);
+});
+test('the film shelf is made once, followed when moved, and hidden where Obsidian has no bases',async()=>{
+  const h=await loaded(),path='Film notes/Film shelf.base';await h.plugin.openShelf();assert.equal(h.app.openedFile,path);assert.match(h.files.get(path),/image: note\.cover/);
+  h.files.set(path,'mine');await h.plugin.openShelf();assert.equal(h.files.get(path),'mine');
+  h.files.set('Shelf.base','mine');h.files.delete(path);for(const handler of h.app.vault.handlers.rename)handler({path:'Shelf.base'},path);await settle();
+  await h.plugin.openShelf();assert.equal(h.app.openedFile,'Shelf.base');assert.equal(h.files.has(path),false);
+  h.app.bases=false;h.plugin.openSettings();assert.equal(buttonOf(h.app.modal.contentEl,'Open shelf'),undefined);
 });
 test('film note names and folders are safe on every device',()=>{
   const {core}=harness();
