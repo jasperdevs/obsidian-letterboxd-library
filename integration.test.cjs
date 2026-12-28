@@ -41,6 +41,10 @@ function harness({mobile=false}={}) {
       process: async (file, change) => { files.set(file.path, change(files.get(file.path))); },
       handlers: {}, on(name, handler) { (this.handlers[name] ||= []).push(handler); return { name }; }
     },
+    metadataCache: {
+      getFileCache: file => { const block = /^---\n([\s\S]*?)\n---/.exec(files.get(file.path) || ''); return block ? { frontmatter: Object.fromEntries([...block[1].matchAll(/^(\w+): (.+)$/gm)].map(([, name, value]) => [name, JSON.parse(value)])) } : {}; },
+      handlers: {}, on(name, handler) { (this.handlers[name] ||= []).push(handler); return { name }; }
+    },
     workspace: { handlers: {}, onLayoutReady: callback => callback(), on(name, handler) { (this.handlers[name] ||= []).push(handler); return { name }; }, getLeaf: () => ({ openFile: async file => { app.openedFile = file.path; } }) }
   };
   class Plugin {
@@ -286,6 +290,13 @@ test('opening a note that starts with the library moves the cursor out of the bl
   text='Intro\n```letterboxd-library\n```';cursor={line:1,ch:3};
   h.plugin.keepLibraryRendered(leaf('source'));assert.equal(cursor.line,3);assert.equal(text,'Intro\n```letterboxd-library\n```\n','a line is added only when the block ends the note');
   cursor={line:0,ch:2};h.plugin.keepLibraryRendered(leaf('source'));assert.equal(cursor.line,0,'a cursor outside the block stays put');
+  const steps=[];editor.setCursor=c=>{cursor=c;steps.push('cursor');};editor.cm={scrollSnapshot:()=>{steps.push('snapshot');return 'place';},dispatch:({effects})=>steps.push(effects)};
+  cursor={line:1,ch:0};h.plugin.keepLibraryRendered(leaf('source'));assert.deepEqual(steps,['snapshot','cursor','place'],'the note stays where it was instead of scrolling to the cursor below the list');
+  const scrolls=[];editor.scrollTo=(_x,y)=>scrolls.push(y);text='```letterboxd-library\n```\n\nMine';cursor={line:2,ch:0};
+  h.plugin.keepLibraryRendered(leaf('source'));assert.deepEqual(scrolls,[],'switching tabs keeps the place in the list');
+  h.plugin.keepLibraryRendered(leaf('source'),true);assert.deepEqual(scrolls,[0],'going back to the note shows the top of the library');
+  cursor={line:3,ch:1};h.plugin.keepLibraryRendered(leaf('source'),true);assert.equal(scrolls.length,1,'a cursor in your own text is left alone');
+  const tab={view:{file:{path:'A.md'}}};assert.deepEqual([h.plugin.newlyOpened(tab),h.plugin.newlyOpened(tab)],[true,false]);tab.view.file={path:'B.md'};assert.equal(h.plugin.newlyOpened(tab),true);
   assert.ok(h.app.workspace.handlers['file-open']?.length && h.app.workspace.handlers['active-leaf-change']?.length);
 });
 test('watchlist import from the export ZIP or watchlist.csv reuses library details and survives a private live watchlist', async () => {
@@ -510,6 +521,45 @@ test('note settings suggest vault notes, and the diary can be opened, moved and 
   diary.selectSuggestion('Films/Diary.md');await settle();assert.equal(h.plugin.settings.diaryPath,'Films/Diary.md');assert.match(h.files.get('Secret/Films.md'),/Mine/);
   buttonOf(el,'Open diary').click();await settle();assert.equal(h.app.openedFile,'Films/Diary.md');assert.equal(h.app.modal.closed,true);
 });
+const changed=(h,path)=>{for(const handler of h.app.metadataCache.handlers.changed)handler({path},h.files.get(path),h.app.metadataCache.getFileCache({path}));};
+test('a film note is made once with its poster and details, then opened wherever it was moved',async()=>{
+  const h=await loaded(),alpha=h.plugin.data.films.find(f=>f.title==='Alpha');
+  Object.assign(alpha,{directors:['Ann "A" Lee'],actors:['Bo: Chen'],reviews:[{id:'one',text:'First line\n\n# Second',watchedDate:'2026-01-02',source:'export'}]});
+  const root=h.render(),icon=()=>rowOf(root,'Alpha').querySelector('.lb-note-icon');
+  assert.equal(root.querySelectorAll('.lb-note-icon').length,3);assert.equal(icon().getAttribute('aria-label'),'Create note for Alpha');
+  const sent=h.requests.length;icon().click();await settle();
+  const path='Film notes/Alpha (2020).md',note=h.files.get(path);assert.equal(h.app.openedFile,path);
+  assert.match(note,/^---\ntitle: "Alpha"\nyear: 2020\ndirectors:\n  - "Ann \\"A\\" Lee"\ncast:\n  - "Bo: Chen"\nruntime: 90\nrating: 5\nletterboxd_rating: 3\.8\n/);
+  assert.match(note,/letterboxd: "https:\/\/letterboxd\.com\/film\/alpha\/"\ncover: "https:\/\/a\.ltrbxd\.com\/example-0-600-0-900-crop\.jpg"\n---\n\n!\[Poster\|230\]\(https:/);
+  assert.match(note,/## Notes\n\n\n\n## My review\n\n> Watched 2026-01-02\n>\n> First line\n>\n> # Second\n$/);
+  assert.equal(h.requests.length,sent,'making a note contacts nobody');
+  icon().click();await settle();assert.equal([...h.files.keys()].filter(p=>p.startsWith('Film notes/')).length,1,'a second click before Obsidian has read the note opens it');
+  changed(h,path);assert.equal(icon().getAttribute('aria-label'),'Open note for Alpha');
+  h.files.set('Essays/My Alpha essay.md',`${note}Mine`);h.files.delete(path);for(const handler of h.app.vault.handlers.rename)handler({path:'Essays/My Alpha essay.md'},path);
+  icon().click();await settle();assert.equal(h.app.openedFile,'Essays/My Alpha essay.md');assert.equal(h.files.has(path),false);assert.match(h.files.get('Essays/My Alpha essay.md'),/Mine$/);
+  h.files.delete('Essays/My Alpha essay.md');for(const handler of h.app.vault.handlers.delete)handler({path:'Essays/My Alpha essay.md'});
+  assert.equal(icon().getAttribute('aria-label'),'Create note for Alpha');
+});
+test('film notes work from the grid, its film window and the watchlist, and never replace another note',async()=>{
+  const h=await loaded();await h.plugin.saveSettings({layout:'grid',showPosters:false,filmNotesFolder:''});const root=h.render();
+  h.files.set('Alpha (2020).md','Something else');
+  root.querySelector('.lb-card').click();const modal=h.app.modal,button=modal.contentEl.querySelector('.lb-note-button');
+  assert.match(modal.contentEl.textContent,/Create noteA full note with the poster/);button.click();await settle();
+  assert.equal(modal.closed,true);assert.equal(h.app.openedFile,'Alpha (2020) 2.md');assert.equal(h.files.get('Alpha (2020).md'),'Something else');assert.doesNotMatch(h.files.get('Alpha (2020) 2.md'),/ltrbxd|cover/);
+  changed(h,'Alpha (2020) 2.md');assert.deepEqual([...root.querySelectorAll('[title="Has a note"]')].map(el=>el.hidden),[false,true,true]);
+  h.plugin.data.watchlist={username:'reader_one',films:[{title:'Later: Part 1/2?',year:2027,path:'/film/later/',addedOrder:0}]};
+  buttonOf(root,'Watchlist').click();root.querySelector('a.lb-card').dispatchEvent(new h.dom.window.MouseEvent('contextmenu',{cancelable:true}));
+  assert.deepEqual(h.menus.at(-1).items.map(item=>item.title),['Create note','Open on Letterboxd']);h.menus.at(-1).items[0].action();await settle();
+  assert.equal(h.app.openedFile,'Later - Part 1-2 (2027).md');assert.match(h.files.get('Later - Part 1-2 (2027).md'),/\nrating:\n[\s\S]*## Notes\n\n$/);
+  h.app.vault.create=async()=>{throw new Error('disk full');};assert.equal(await h.plugin.openFilmNote({title:'Broken',year:2000,path:'/film/broken/'}),false);assert.match(h.notices.at(-1),/Could not open a note for Broken/);
+});
+test('film note names and folders are safe on every device',()=>{
+  const {core}=harness();
+  assert.equal(core.noteName({title:'...And Justice?',year:null}),'And Justice');assert.equal(core.noteName({title:'???',year:1999}),'Untitled film (1999)');
+  assert.equal(core.noteName({title:'[REC]²: #1 | x^2',year:2009}),'REC² - 1 - x2 (2009)');
+  assert.equal(core.validFolder(' /Films\\Notes/ '),'Films/Notes');assert.equal(core.validFolder(''),'');
+  for(const bad of ['../out','.obsidian','C:/films'])assert.throws(()=>core.validFolder(bad),/inside your vault/);
+});
 test('the grid is the default layout',async()=>{
   const h=harness();h.plugin.saved=null;await h.plugin.onload();assert.equal(h.plugin.settings.layout,'grid');
 });
@@ -522,7 +572,7 @@ test('grid view shows posters in both tabs, opens a film and is remembered',asyn
   assert.match(modal.textContent,/Alpha/);const diary=modal.querySelector('.lb-diary');assert.equal(diary.open,true);
   const input=diary.querySelector('textarea');input.value='From the grid';buttonOf(diary,'Save').click();await settle();
   assert.equal(diary.querySelector('.lb-review-text').textContent,'From the grid');
-  assert.deepEqual([...root.querySelectorAll('.lb-card-icon')].map(icon=>icon.hidden),[false,true,true]);
+  assert.deepEqual([...root.querySelectorAll('.lb-card-icon[title="In your private diary"]')].map(icon=>icon.hidden),[false,true,true]);
   h.plugin.data.watchlist={username:'reader_one',films:[{title:'Later',year:2022,path:'/film/later/',average:3.5,addedOrder:0}]};
   buttonOf(root,'Watchlist').click();assert.equal(root.querySelector('a.lb-card').getAttribute('href'),'https://letterboxd.com/film/later/');
   root.querySelector('[aria-label="List view"]').click();await settle();assert.equal(root.querySelectorAll('.lb-watchlist .lb-film').length,1);

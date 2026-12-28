@@ -15,7 +15,7 @@ Your Letterboxd films, watchlist and stats, inside Obsidian.
 <img src="assets/watchlist-feature.png" width="49%" alt="Watchlist with Pick a movie"> <img src="assets/stats-feature.png" width="49%" alt="Stats tab">
 <img src="assets/besties-feature.png" width="49%" alt="Besties tab"> <img src="assets/mobile-feature.png" width="49%" alt="The library and Besties on phones">
 
-Posters and reviews • List or poster grid • Watchlist with Pick a movie • Smart search • Besties • Private diary • Clickable stats • One-click copy by rating • CSV export • Mobile ready
+Posters and reviews • List or poster grid • Watchlist with Pick a movie • Smart search • Besties • Film notes • Private diary • Clickable stats • One-click copy by rating • CSV export • Mobile ready
 
 ## Install
 
@@ -28,6 +28,10 @@ Enter your Letterboxd username in the plugin settings, or import your Letterboxd
 Open it from the film icon in the ribbon, or put a `letterboxd-library` code block in any note.
 
 Search understands phrases such as `4 stars 90s`, `unrated shorts`, `lynch under 2 hours`, `logged 2025` and `genre:horror`, and forgives small typos.
+
+**Create note** on any film makes a full note for it, with the poster, your review and details such as director, cast and runtime as properties. Click a poster to find the button, use the note icon in the list view, or right-click any poster, including ones on your watchlist. The plugin never changes a note after making it, and finds it again even if you rename or move it.
+
+**Private diary** (off by default) is for short dated entries under each film, all saved together in one note.
 
 **Besties** finds people who share 1, 2, 3 or all 4 of your favorite films. Tabs you do not use can be turned off in the settings.
 

@@ -110,6 +110,16 @@
 .letterboxd-library .lb-diary-editor textarea { display:block; width:100%; min-height:88px; resize:vertical; font-family:inherit; font-size:var(--font-ui-small); line-height:1.6; }
 .letterboxd-library .lb-diary-actions { margin-top:8px; }
 .letterboxd-library .lb-diary-actions input { margin-right:auto; }
+.letterboxd-library .lb-note { grid-column:1 / -1; display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin:4px 0 4px 42px; }
+.letterboxd-library .lb-note-button { display:inline-flex; align-items:center; gap:6px; }
+.letterboxd-library .lb-note-button-icon { display:inline-flex; }
+.letterboxd-library .lb-note-button-icon svg { width:14px; height:14px; }
+.letterboxd-library .lb-note-hint { color:var(--text-muted); font-size:var(--font-ui-smaller); }
+.letterboxd-library .lb-note-icon { flex:none; margin-left:auto; color:var(--text-faint); }
+.letterboxd-library .lb-note-icon.lb-note-exists { color:var(--text-accent); }
+@media (hover:hover) {
+  .letterboxd-library .lb-film:not(:hover):not(:focus-within) .lb-note-icon:not(.lb-note-exists) { opacity:0; }
+}
 .letterboxd-library .lb-columns[hidden], .letterboxd-library .lb-card-icon[hidden] { display:none; }
 .letterboxd-library .lb-layout { display:flex; gap:2px; }
 .letterboxd-library .lb-watchlist .lb-layout { margin-left:auto; }
