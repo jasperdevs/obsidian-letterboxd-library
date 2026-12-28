@@ -222,7 +222,7 @@ function zipEntry(bytes, filename = 'watched.csv') {
       if(method!==0 && method!==8)throw new Error('Unsupported ZIP compression. Extract watched.csv and import it.');
       const output=method===0 ? compressed : inflateSync(compressed,{out:new Uint8Array(uncompressed)});
       let crc=0xffffffff;
-      for(const byte of output)crc=crc>>>8^CHECKSUMS[(crc^byte)&255];
+      for(let i=0;i<output.length;i++)crc=crc>>>8^CHECKSUMS[(crc^output[i])&255];
       if(output.length!==uncompressed || ((crc^0xffffffff)>>>0)!==checksum)throw new Error('Damaged export ZIP.');
       return decoder.decode(output);
     }
@@ -236,17 +236,28 @@ function watchedFromZip(bytes) {
   return csv;
 }
 function csvRows(csv) {
-  // Reuse the quoted-field parser for auxiliary export tables.
-  const rows=[]; let row=[], field='', quoted=false;
-  for(let i=0;i<csv.length;i++) {
-    const c=csv[i];
-    if(c==='"') { if(quoted && csv[i+1]==='"') {field+='"';i++;} else quoted=!quoted; }
-    else if(c===',' && !quoted) {row.push(field);field='';}
-    else if((c==='\n' || c==='\r') && !quoted) {if(c==='\r' && csv[i+1]==='\n')i++;row.push(field);if(row.some(Boolean))rows.push(row);row=[];field='';}
-    else field+=c;
+  // Reuse the quoted-field parser for auxiliary export tables. Text is taken in whole pieces, which is far quicker than letter by letter for long reviews.
+  const rows=[],length=csv.length; let row=[], field='', quoted=false, i=0;
+  const endRow=()=>{row.push(field);if(row.some(Boolean))rows.push(row);row=[];field='';};
+  while(i<length) {
+    if(quoted) {
+      const end=csv.indexOf('"',i);
+      if(end<0)throw new Error('Invalid CSV.');
+      field+=csv.slice(i,end);
+      if(csv[end+1]==='"') {field+='"';i=end+2;} else {quoted=false;i=end+1;}
+      continue;
+    }
+    let end=i,c;
+    while(end<length && (c=csv.charCodeAt(end))!==34 && c!==44 && c!==10 && c!==13)end++;
+    if(end>i)field+=csv.slice(i,end);
+    if(end===length)break;
+    i=end+1;
+    if(c===34)quoted=true;
+    else if(c===44) {row.push(field);field='';}
+    else {if(c===13 && csv[i]==='\n')i++;endRow();}
   }
-  row.push(field);if(row.some(Boolean))rows.push(row);
   if(quoted)throw new Error('Invalid CSV.');
+  endRow();
   return rows;
 }
 function validUsername(value) {
