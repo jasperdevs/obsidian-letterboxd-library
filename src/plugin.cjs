@@ -429,22 +429,16 @@ function statistics(films) {
   if(counted.get(films)?.day !== day)counted.set(films, { day, results: [stats(films), insights(select(films))] });
   return counted.get(films).results;
 }
-function filterFilms(films, options = {}) {
-  const { category='all', query='', ratingFilter='all', decade='all', sort='title', direction='asc', rating, report } = options;
+// Like the title order above, each order used is kept per list, so searching, sorting back and redrawing only filter it.
+const sorted = new WeakMap();
+function inOrder(films, category, sort, direction) {
+  const by=`${category} ${sort} ${direction}`, orders=sorted.get(films) || new Map();
+  if(orders.has(by))return orders.get(by);
   // Sort keys are computed once per film rather than inside every comparison.
   const keys=sort==='year' ? new Map(films.map(f=>[f,releaseKey(f)])) : sort==='watched' ? new Map(films.map(f=>[f,f.watched?.[0] || ''])) : null;
   const logged=sort==='logged' ? new Map(films.map(f=>[f,Date.parse(f.loggedDate || '')])) : null;
-  const searched=searchFilms(select(films,category),query,{rating});
-  report?.(searched);
-  const result=searched.films.filter(f=>{
-    const rated=Number.isFinite(f.rating) && f.rating>=.5 && f.rating<=5;
-    if(ratingFilter==='rated' && !rated || ratingFilter==='unrated' && rated)return false;
-    if(ratingFilter==='fourPlus' && (!rated || f.rating<4))return false;
-    if(ratingFilter.startsWith('rating:') && (!rated || f.rating!==Number(ratingFilter.slice(7))))return false;
-    return decade==='all' || (f.year != null && Math.floor(f.year/10)*10===Number(decade));
-  });
   const sign=direction==='desc' ? -1 : 1;
-  result.sort((a,b)=>{
+  const list=select(films,category).sort((a,b)=>{
     if(sort==='logged') {
       const aDate=logged.get(a),bDate=logged.get(b);
       if(Number.isFinite(aDate) && Number.isFinite(bDate))return sign*(aDate-bDate) || LOCALE_ORDER.compare(a.title,b.title);
@@ -464,7 +458,20 @@ function filterFilms(films, options = {}) {
     if(bValue==null || !Number.isFinite(bValue))return -1;
     return sign*(aValue-bValue) || TITLE_ORDER.compare(a.title,b.title);
   });
-  return result;
+  sorted.set(films,orders.set(by,list));
+  return list;
+}
+function filterFilms(films, options = {}) {
+  const { category='all', query='', ratingFilter='all', decade='all', sort='title', direction='asc', rating, report } = options;
+  const searched=searchFilms(inOrder(films,category,sort,direction),query,{rating});
+  report?.(searched);
+  return searched.films.filter(f=>{
+    const rated=Number.isFinite(f.rating) && f.rating>=.5 && f.rating<=5;
+    if(ratingFilter==='rated' && !rated || ratingFilter==='unrated' && rated)return false;
+    if(ratingFilter==='fourPlus' && (!rated || f.rating<4))return false;
+    if(ratingFilter.startsWith('rating:') && (!rated || f.rating!==Number(ratingFilter.slice(7))))return false;
+    return decade==='all' || (f.year != null && Math.floor(f.year/10)*10===Number(decade));
+  });
 }
 function parseRecentLogs(xml) {
   const document=new DOMParser().parseFromString(xml,'text/xml');
