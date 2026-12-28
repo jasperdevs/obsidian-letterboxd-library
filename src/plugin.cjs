@@ -622,7 +622,8 @@ class LibraryBlock extends MarkdownRenderChild {
   }
   // Films scrolled far past leave the page and return before they are seen again, so the ones on screen stay light with thousands of films.
   // `above` is how much of the list lies above the window. `passed` holds the place of each film that left, always counted from the first.
-  passBy(above) {
+  // With `adding`, films are about to be drawn below, so the ones above leave a little sooner and the page is laid out once for both.
+  passBy(above, adding = false) {
     const { list, cards, passed } = this, start = passed.length, wall = list.classList.contains('lb-wall'), top = list.getBoundingClientRect().top;
     const place = i => { if(i < start)return passed[i]; const box = cards[i].getBoundingClientRect(); return { top: box.top-top, bottom: box.bottom-top }; };
     // Except on the wall, where each film has its own spot, only whole rows can leave.
@@ -630,7 +631,7 @@ class LibraryBlock extends MarkdownRenderChild {
     let next = start;
     while(next > 0 && passed[next-1].bottom > above-PASSED)next--;
     if(next === start) {
-      if(place(start).bottom > above-2*PASSED)return;
+      if(place(start).bottom > above-(adding ? 1.5 : 2.5)*PASSED)return;
       const busy = cards.findIndex(card => card.contains(list.ownerDocument.activeElement)), end = busy < 0 ? cards.length-LIST_BATCH : busy;
       while(next < end && place(next).bottom < above-1.5*PASSED)next++;
     }
@@ -697,7 +698,10 @@ class LibraryBlock extends MarkdownRenderChild {
     };
     if(Observer)this.listObserver = new Observer(entries => {
       if(!entries.some(entry => entry.isIntersecting))return;
-      this.listObserver.disconnect(); more(LIST_BATCH);
+      this.listObserver.disconnect();
+      const { scrolled } = this, page = scrolled?.page;
+      if(this.cards.length > 4*LIST_BATCH && this.follow && !this.follow.signal.aborted && this.followed === list.ownerDocument && page?.contains(list) && scrolled.width === list.clientWidth)this.passBy(Math.max(0, page.getBoundingClientRect().top)-list.getBoundingClientRect().top, true);
+      more(LIST_BATCH);
     }, { scrollMargin: '1000px' }); // Starts before the end is in view, so posters have time to load.
     more(Observer ? Math.max(LIST_BATCH, keep ? this.drawn || 0 : 0) : films.length);
     if(Observer && films.length > 4*LIST_BATCH)this.followScroll(list); else this.follow?.abort();
@@ -1014,27 +1018,40 @@ class LibraryBlock extends MarkdownRenderChild {
       const image = poster.createEl('img', { attr: { src, srcset: `${src} 1x, ${smallPoster(p.posterOf(film), ...sharp)} 2x`, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' } });
       image.addEventListener('error', () => image.remove(), { once: true });
     }
-    card.createDiv({ text: film.title, cls: 'lb-card-title', attr: { title: film.title } });
-    const meta = card.createDiv({ cls: 'lb-card-meta' });
-    if(film.year != null)meta.createSpan({ text: String(film.year) });
-    // Most films need few of these icons and the wall shows none, so each is only made once it is needed.
-    const wall = list.classList.contains('lb-wall'), show = (el, icon, shown) => { el.hidden = !shown; if(shown && !wall && !el.childElementCount)setIcon(el, icon); };
-    if(own && film.reviews?.length)show(meta.createSpan({ cls: 'lb-card-icon', attr: { title: 'Reviewed' } }), 'message-square-text', true);
-    if(own && p.settings.privateDiary) {
+    const wall = list.classList.contains('lb-wall');
+    const caption = () => {
+      card.createDiv({ text: film.title, cls: 'lb-card-title', attr: { title: film.title } });
+      const meta = card.createDiv({ cls: 'lb-card-meta' });
+      if(film.year != null)meta.createSpan({ text: String(film.year) });
+      return meta;
+    };
+    const rate = meta => { if(rating != null)meta.createSpan({ text: own ? `${rating} ★` : rating.toFixed(2), cls: 'lb-card-rating' }); };
+    // The wall shows captions only on the poster being looked at and has no icons, which halves what it draws.
+    if(wall) {
+      const cell = own ? card : grid, seen = new AbortController();
+      const reveal = () => { seen.abort(); rate(caption()); };
+      for(const name of ['pointerenter', 'focusin'])cell.addEventListener(name, reveal, { signal: seen.signal });
+    }
+    const meta = wall ? null : caption();
+    // Most films need few of these icons, so each is only made once it is needed.
+    const show = (el, icon, shown) => { el.hidden = !shown; if(shown && !el.childElementCount)setIcon(el, icon); };
+    if(meta && own && film.reviews?.length)show(meta.createSpan({ cls: 'lb-card-icon', attr: { title: 'Reviewed' } }), 'message-square-text', true);
+    if(meta && own && p.settings.privateDiary) {
       const lock = meta.createSpan({ cls: 'lb-card-icon', attr: { title: 'In your private diary' } });
       const draw = () => show(lock, 'lock', p.diaryEntries(film).length > 0);
       this.diarySections.push(draw); draw();
     }
-    const written = meta.createSpan({ cls: 'lb-card-icon', attr: { title: 'Has a note' } });
+    const written = meta?.createSpan({ cls: 'lb-card-icon', attr: { title: 'Has a note' } });
     const mark = () => {
-      show(written, 'file-text', Boolean(p.filmNote(film)));
+      const note = Boolean(p.filmNote(film));
+      if(written)show(written, 'file-text', note);
       // The label replaces everything inside the card for screen readers, so it also says what the icons show.
-      const facts = [!written.hidden && 'has a note', own && film.reviews?.length && 'reviewed', own && p.settings.privateDiary && p.diaryEntries(film).length && 'in your private diary'].filter(Boolean);
+      const facts = [note && 'has a note', own && film.reviews?.length && 'reviewed', own && p.settings.privateDiary && p.diaryEntries(film).length && 'in your private diary'].filter(Boolean);
       card.setAttribute('aria-label', [label, ...facts].join(', '));
     };
     if(own)this.diarySections.push(mark);
-    this.noteMarks.push({ el: written, draw: mark }); mark();
-    if(rating != null)meta.createSpan({ text: own ? `${rating} ★` : rating.toFixed(2), cls: 'lb-card-rating' });
+    this.noteMarks.push({ el: card, draw: mark }); mark();
+    if(meta)rate(meta);
     if(!own)renderNoteButton(grid, this, film);
   }
   filmMenu(event, film) {
@@ -1593,7 +1610,9 @@ module.exports = class LetterboxdLibrary extends Plugin {
         // A file cut short by a crash or sync conflict is set aside, so it cannot block every later refresh.
         try { history = parseListHistory(raw); } catch { damaged = raw; history = []; }
         if(history.length && listMembership(history[0]) === listMembership(snapshot)) {
-          if(before && history[0].lastSync === snapshot.lastSync)return raw;
+          // An unchanged list keeps its backup, so an ordinary refresh does not write the whole history again.
+          const contents = ({ films, account, username, watchlist }) => JSON.stringify([films, account, username, watchlist?.films, watchlist?.username]);
+          if(before && history[0].lastSync === snapshot.lastSync || contents(history[0]) === contents(snapshot))return raw;
           history.shift();
         }
         return JSON.stringify([snapshot, ...history].slice(0, HISTORY_LIMIT));

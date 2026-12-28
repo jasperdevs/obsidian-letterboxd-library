@@ -791,11 +791,25 @@ test('grid view shows posters in both tabs, opens a film and is remembered',asyn
   buttonOf(root,'Watchlist').click();assert.equal(root.querySelector('a.lb-card').getAttribute('href'),'https://letterboxd.com/film/later/');
   root.querySelector('[aria-label="List view"]').click();await settle();assert.equal(root.querySelectorAll('.lb-watchlist .lb-film').length,1);
 });
+test('wall captions are made once, when a poster is pointed at or reached with the keyboard',async()=>{
+  const h=await loaded(),root=h.render('layout: wall'),card=root.querySelector('.lb-wall > .lb-card'),window=h.document.defaultView;
+  assert.equal(root.querySelector('.lb-wall .lb-card-title'),null);assert.ok(card.getAttribute('aria-label'));
+  card.dispatchEvent(new window.Event('pointerenter'));card.dispatchEvent(new window.Event('focusin',{bubbles:true}));card.dispatchEvent(new window.Event('pointerenter'));
+  assert.equal(root.querySelectorAll('.lb-wall .lb-card-title').length,1);assert.equal(card.querySelectorAll('.lb-card-meta').length,1);
+  assert.equal(card.querySelector('.lb-card-title').textContent,card.querySelector('.lb-card-poster > span').textContent);
+});
+test('a refresh that changes nothing does not write the list history, and a new rating does',async()=>{
+  const h=await loaded(),process=h.app.vault.adapter.process;let writes=0;
+  h.app.vault.adapter.process=async(path,change)=>process.call(h.app.vault.adapter,path,raw=>{const next=change(raw);if(path===LISTS&&next!==raw)writes++;return next;});
+  const later=change=>h.plugin.saveLists({...h.plugin.data,lastSync:new Date(Date.now()+60000).toISOString(),films:h.plugin.data.films.map((film,i)=>({...film,...(i===0?change:{})}))});
+  await later({});await later({});assert.equal(writes,0);
+  await later({rating:0.5});assert.equal(writes,1);assert.equal(JSON.parse(h.files.get(LISTS))[0].films[0].rating,0.5);
+});
 test('the wall sizes posters by your rating, and the watchlist by the average',async()=>{
   const h=await loaded();h.plugin.data.films=[5,4.5,4,2,null].map((rating,i)=>({title:`Film ${i}`,year:2020,path:`/film/film-${i}/`,poster:'https://a.ltrbxd.com/x-0-70-0-105-crop.jpg',rating,average:5}));
   const root=h.render();root.querySelector('[aria-label^="Poster wall"]').click();await settle();
   assert.equal(h.plugin.saved.settings.layout,'wall');assert.equal(root.querySelectorAll('.lb-wall > .lb-card').length,5);
-  const span=(name)=>Number([...root.querySelectorAll('.lb-wall > *')].find(card=>card.querySelector('.lb-card-title').textContent===name).style.gridArea.match(/span (\d+)$/)[1]);
+  const span=(name)=>Number([...root.querySelectorAll('.lb-wall > *')].find(card=>card.querySelector('.lb-card-poster > span').textContent===name).style.gridArea.match(/span (\d+)$/)[1]);
   const spans=[0,1,2,4,3].map(i=>span(`Film ${i}`));assert.deepEqual([...spans].sort((a,b)=>b-a),spans);assert.equal(new Set(spans).size,5);assert.ok(root.querySelector('.lb-card-small'));
   h.plugin.data.watchlist={username:'reader_one',films:[3,4.5].map((average,i)=>({title:`Later ${i}`,year:2022,path:`/film/later-${i}/`,average,addedOrder:i}))};
   buttonOf(root,'Watchlist').click();assert.ok(span('Later 1')>span('Later 0'));assert.equal(root.querySelectorAll('.lb-card-wrap').length,2);

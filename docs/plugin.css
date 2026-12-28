@@ -168,6 +168,7 @@
   .letterboxd-library .lb-wall > .lb-card-wrap { transition:transform .18s ease-out; }
   .letterboxd-library .lb-wall .lb-card:hover .lb-card-poster { box-shadow:0 8px 28px rgba(0,0,0,.6); }
   .letterboxd-library .lb-wall :is(.lb-card:hover, .lb-card-wrap:hover) :is(.lb-card-title, .lb-card-meta, .lb-note-icon) { opacity:1; visibility:visible; }
+  @starting-style { .letterboxd-library .lb-wall :is(.lb-card:hover, .lb-card-wrap:hover) :is(.lb-card-title, .lb-card-meta) { opacity:0; } }
 }
 @media (prefers-reduced-motion:reduce) {
   .letterboxd-library .lb-wall :is(.lb-card, .lb-card-wrap) { transition:none; transform:none !important; }
