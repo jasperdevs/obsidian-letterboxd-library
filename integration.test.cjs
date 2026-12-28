@@ -648,6 +648,66 @@ test('starting up leaves an existing list history alone',async()=>{
   const h=await loaded(),before=h.files.get(LISTS);h.app.vault.adapter.process=async()=>{throw new Error('should not rewrite');};
   await h.plugin.onload();assert.equal(h.files.get(LISTS),before);assert.doesNotMatch(h.notices.at(-1) || '',/history/);
 });
+test('the first refresh after a restart keeps the date of the saved list and writes the history once',async()=>{
+  const h=await loaded(),history=JSON.parse(h.files.get(LISTS)),process=h.app.vault.adapter.process;let writes=0;
+  history[0].savedAt='2020-01-01T00:00:00.000Z';h.files.set(LISTS,JSON.stringify(history));h.plugin.backedUpData=undefined;
+  h.app.vault.adapter.process=(path,change)=>process(path,raw=>{const next=change(raw);if(next!==raw)writes++;return next;});
+  h.routes.set('https://letterboxd.com/reader_one/films/by/date/',{status:200,text:list([['alpha','Alpha',2020,5]],1)});
+  assert.equal(await h.plugin.refresh(),true);
+  const after=JSON.parse(h.files.get(LISTS));assert.equal(writes,1);assert.equal(after[0].films.length,1);assert.equal(after[1].films.length,3);assert.equal(after[1].savedAt,'2020-01-01T00:00:00.000Z');
+});
+test('statistics are counted once per list and again after a refresh',async()=>{
+  const h=await loaded();const facts=root=>[...root.querySelectorAll('.lb-overview .lb-fact-value')].map(el=>el.textContent);
+  const root=h.render();[...root.querySelectorAll('.lb-nav button')].find(b=>b.textContent==='Stats').click();
+  assert.equal(facts(root)[0],'3');
+  h.routes.set('https://letterboxd.com/reader_one/films/by/date/',{status:200,text:list([['alpha','Alpha',2020,5]],1)});
+  assert.equal(await h.plugin.refresh(),true);assert.equal(facts(root)[0],'1');
+});
+const LIST_URL='https://letterboxd.com/reader_one/films/by/date/',WATCH_URL='https://letterboxd.com/reader_one/watchlist/';
+const many=(from,count,name='film')=>Array.from({length:count},(_,i)=>[`${name}-${from+i}`,`${name} ${from+i}`,2020,4]);
+const next=(url,page)=>`${url.replace('https://letterboxd.com','')}page/${page}/`;
+test('an unchanged watchlist is read from its first page, and in full after a change or a week',async()=>{
+  const h=await loaded(),films=many(0,4,'later'),pages=list=>{h.routes.set(WATCH_URL,{status:200,text:watchlistPage(list.slice(0,2),list.length,next(WATCH_URL,2))});h.routes.set(`${WATCH_URL}page/2/`,{status:200,text:watchlistPage(list.slice(2),list.length)});};
+  const read=async()=>{h.requests.length=0;assert.equal(await h.plugin.refresh(),true);return h.requests.filter(url=>url.startsWith(WATCH_URL)).length;};
+  for(const [slug] of films)h.routes.set(`https://letterboxd.com/film/${slug}/`,metadata(90));
+  pages(films);assert.equal(await read(),2);const content=()=>JSON.stringify(h.plugin.activeWatchlist().map(film=>Object.entries(film).sort())),before=content();
+  assert.equal(await read(),1);assert.equal(content(),before);
+  pages(films.slice(0,3));assert.equal(await read(),2,'a removed film');assert.equal(h.plugin.activeWatchlist().length,3);
+  pages([films[3],...films.slice(0,2)]);assert.equal(await read(),2,'one added and one removed');assert.equal(h.plugin.activeWatchlist()[0].title,'later 3');
+  h.plugin.data.watchlist.fullSync=new Date(Date.now()-8*86400000).toISOString();assert.equal(await read(),2,'a week later');
+});
+test('a watched film brings its details along from the watchlist',async()=>{
+  const h=await loaded();h.routes.set('https://letterboxd.com/film/later-0/',metadata(77));h.routes.set(WATCH_URL,{status:200,text:watchlistPage(many(0,1,'later'),1)});
+  assert.equal(await h.plugin.refresh(),true);h.requests.length=0;
+  h.routes.set(WATCH_URL,{status:200,text:watchlistPage([],0)});h.routes.set(LIST_URL,{status:200,text:list(many(0,1,'later'),1)});
+  assert.equal(await h.plugin.refresh(),true);assert.equal(h.plugin.activeFilms()[0].runtime,77);assert.ok(!h.requests.includes('https://letterboxd.com/film/later-0/'));
+});
+test('details already loaded are kept when Obsidian closes during a long refresh',async()=>{
+  const h=harness();await h.plugin.onload();await h.plugin.saveSettings({username:'reader_one'});
+  const films=many(0,260);h.routes.set(LIST_URL,{status:200,text:list(films,260)});let asked=0;
+  for(const [slug] of films)h.routes.set(`https://letterboxd.com/film/${slug}/`,()=>{if(++asked===230)h.plugin.onunload();return metadata(90);});
+  await h.plugin.refresh();
+  const saved=h.plugin.saved.films;assert.equal(saved.length,260);assert.ok(saved.filter(film=>film.metadataAt).length>=200);
+  assert.equal(JSON.parse(h.files.get(LISTS)).length,1,'the history is not rewritten for details');
+});
+test('a request to slow down stops details until a later refresh',async()=>{
+  const h=await loaded(),films=many(0,40);h.routes.set(LIST_URL,{status:200,text:list(films,40)});
+  for(const [slug] of films)h.routes.set(`https://letterboxd.com/film/${slug}/`,{status:429,text:'',headers:{'retry-after':'120'}});
+  h.requests.length=0;assert.equal(await h.plugin.refresh(),true);
+  assert.ok(h.requests.filter(url=>url.includes('/film/')).length<=6);assert.equal(h.plugin.activeFilms().length,40);
+  for(const [slug] of films)h.routes.set(`https://letterboxd.com/film/${slug}/`,metadata(90));
+  h.plugin.quietUntil=0;assert.equal(await h.plugin.refresh(),true);assert.ok(h.plugin.activeFilms().every(film=>film.runtime===90));
+});
+test('when one page of the list fails, the pages that loaded are not asked for again',async()=>{
+  const h=await loaded(),films=many(0,10);let failed=false;
+  for(const [slug] of films)h.routes.set(`https://letterboxd.com/film/${slug}/`,metadata(90));
+  for(let page=1;page<=5;page++) {
+    const answer={status:200,text:list(films.slice(page*2-2,page*2),10,page<5 ? next(LIST_URL,page+1) : undefined)};
+    h.routes.set(page===1 ? LIST_URL : `${LIST_URL}page/${page}/`,page===3 ? ()=>{if(failed)return answer;failed=true;return {status:500,text:''};} : answer);
+  }
+  h.requests.length=0;assert.equal(await h.plugin.refresh(),true);assert.equal(h.plugin.activeFilms().length,10);
+  assert.equal(h.requests.filter(url=>url.startsWith(LIST_URL)).length,6);
+});
 test('large libraries wait for a pause in typing before redrawing',async()=>{
   const h=await loaded();h.plugin.data.films=Array.from({length:2000},(_,i)=>({title:`Film ${i}`,year:2020,path:`/film/film-${i}/`,loggedDate:'2026-01-01'}));
   const root=h.render(),search=root.querySelector('input[type=search]'),count=()=>root.querySelector('.lb-result-count').textContent;search.dispatchEvent(new h.dom.window.Event('focus'));

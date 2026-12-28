@@ -1124,6 +1124,7 @@ var require_insights = __commonJS({
       const DAYS = 7, start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
       start.setDate(start.getDate() - (start.getDay() + 6) % 7 - 52 * DAYS);
       const today2 = dayKey(now), label = (day, style) => new Intl.DateTimeFormat(void 0, style).format(noon(day)), films = (count) => `${count} ${count === 1 ? "film" : "films"}`;
+      const dayName = new Intl.DateTimeFormat(void 0, { weekday: "short", month: "short", day: "numeric", year: "numeric" }), monthName = new Intl.DateTimeFormat(void 0, { month: "short" });
       const section = panel.createEl("section", { cls: "lb-facts-panel lb-wide lb-calendar-panel" });
       section.createDiv({ text: "Your year in films", cls: "lb-section-title" });
       const subtitle = section.createDiv({ cls: "lb-chart-subtitle" });
@@ -1131,16 +1132,16 @@ var require_insights = __commonJS({
       let total = 0, active = 0, month = -1;
       for (let week = 0; week < 53; week++) {
         if (start.getMonth() !== month) {
-          if (week < 50) grid.createSpan({ text: label(dayKey(start), { month: "short" }), cls: "lb-calendar-month" }).style.gridColumn = `${week + 1} / span 4`;
+          if (week < 50) grid.createSpan({ text: monthName.format(start), cls: "lb-calendar-month" }).style.gridColumn = `${week + 1} / span 4`;
           month = start.getMonth();
         }
         for (let i = 0; i < DAYS; i++) {
-          const day = dayKey(start), count = data.days.get(day) || 0;
+          const day = dayKey(start), count = data.days.get(day) || 0, name = day > today2 ? "" : dayName.format(start);
           start.setDate(start.getDate() + 1);
           if (day > today2) continue;
           total += count;
           active += Number(count > 0);
-          const cell = grid.createSpan({ cls: `lb-day lb-day-${Math.min(count, 4)}`, attr: { title: `${label(day, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}: ${count ? films(count) : "no films"}` } });
+          const cell = grid.createSpan({ cls: `lb-day lb-day-${Math.min(count, 4)}`, attr: { title: `${name}: ${count ? films(count) : "no films"}` } });
           cell.style.gridColumn = String(week + 1);
           cell.style.gridRow = String(i + 2);
           if (count) cell.addEventListener("click", () => show(`watched:${day}`));
@@ -1335,6 +1336,8 @@ var BACKFILL_PER_REFRESH = 500;
 var HISTORY_LIMIT = 5;
 var DETAIL_FAILURE_LIMIT = 12;
 var EARLY_SAVE_SIZE = 25;
+var DETAILS_PER_SAVE = 100;
+var WATCHLIST_FULL_AGE = 7 * 864e5;
 var LIST_BATCH = 25;
 var LARGE_LIBRARY = 1500;
 var TYPING_PAUSE = 120;
@@ -1786,6 +1789,12 @@ function stats(films) {
     } : null
   };
 }
+var counted = /* @__PURE__ */ new WeakMap();
+function statistics(films) {
+  const day = (/* @__PURE__ */ new Date()).toDateString();
+  if (counted.get(films)?.day !== day) counted.set(films, { day, results: [stats(films), insights(select(films))] });
+  return counted.get(films).results;
+}
 function filterFilms(films, options = {}) {
   const { category = "all", query = "", ratingFilter = "all", decade = "all", sort = "title", direction = "asc", rating, report } = options;
   const keys = sort === "year" ? new Map(films.map((f) => [f, releaseKey(f)])) : sort === "watched" ? new Map(films.map((f) => [f, f.watched?.[0] || ""])) : null;
@@ -1988,6 +1997,14 @@ var LibraryBlock = class extends MarkdownRenderChild {
   updateNotes() {
     for (const view of [this, ...this.windows]) for (const mark of view.noteMarks) mark.draw();
   }
+  // Rebuilds everything for new data and stays at the same place in the page.
+  redraw() {
+    let page = this.containerEl;
+    while (page && !page.scrollTop) page = page.parentElement;
+    const top = page?.scrollTop;
+    this.render();
+    if (page && page.scrollTop !== top) page.scrollTop = top;
+  }
   // Rebuilds everything, then puts the cursor back in the field being typed in.
   render() {
     const root = this.containerEl, active = root.ownerDocument.activeElement;
@@ -2083,7 +2100,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
         if (tab === "besties") p.besties.open();
       });
     }
-    if (this.tab === "stats") this.renderStats(root, stats(films), insights(select(films)));
+    if (this.tab === "stats") this.renderStats(root, ...statistics(films));
     else if (this.tab === "besties") renderBesties(root, this);
     else if (this.tab === "watchlist") this.renderWatchlist(root, p.activeWatchlist());
     else if (films.length) this.renderLibrary(root, films);
@@ -3154,7 +3171,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
     await this.app.workspace.getLeaf(false).openFile(file);
   }
   redraw() {
-    for (const block of this.blocks) block.render();
+    for (const block of this.blocks) block.redraw();
   }
   // Progress, syncing and copying only change the status line and buttons, so the film list is left in place (and keeps its scroll).
   updateStatus() {
@@ -3169,7 +3186,8 @@ module.exports = class LetterboxdLibrary extends Plugin {
   get listHistoryPath() {
     return `${this.app.vault.configDir}/letterboxd-library-history.json`;
   }
-  async backUpLists(data) {
+  // `before` backs up the lists about to be replaced. They are usually in the history already, and keep the date they were saved on.
+  async backUpLists(data, before = false) {
     if (data === this.backedUpData || !data.films.length && !data.lastSync && !data.watchlist?.lastSync) return;
     const { adapter } = this.app.vault;
     const path = this.listHistoryPath;
@@ -3185,7 +3203,10 @@ module.exports = class LetterboxdLibrary extends Plugin {
           damaged = raw;
           history = [];
         }
-        if (history.length && listMembership(history[0]) === listMembership(snapshot)) history.shift();
+        if (history.length && listMembership(history[0]) === listMembership(snapshot)) {
+          if (before && history[0].lastSync === snapshot.lastSync) return raw;
+          history.shift();
+        }
         return JSON.stringify([snapshot, ...history].slice(0, HISTORY_LIMIT));
       });
       if (damaged !== null) await adapter.write(path.replace(/\.json$/, "-damaged.json"), damaged);
@@ -3194,7 +3215,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
   }
   async saveLists(data) {
     try {
-      await this.backUpLists(this.data);
+      await this.backUpLists(this.data, true);
     } catch {
       throw new Error("Could not back up your current lists. Your saved lists were kept.");
     }
@@ -3401,8 +3422,9 @@ module.exports = class LetterboxdLibrary extends Plugin {
     return response.text;
   }
   // Reads every page of a public Letterboxd poster list (watched films or watchlist).
-  async listFilms(first) {
-    const found = /* @__PURE__ */ new Map();
+  // With `saved`, the same films in the same order, only the first page is read when nothing was added or removed.
+  async listFilms(first, saved = null) {
+    const found = /* @__PURE__ */ new Map(), loaded = /* @__PURE__ */ new Map();
     let skipped = 0;
     const label = first.endsWith("/watchlist/") ? "watchlist" : "watched list";
     const add = (parsed) => {
@@ -3419,10 +3441,18 @@ module.exports = class LetterboxdLibrary extends Plugin {
     const incomplete = `The ${label} is incomplete. Your saved list was kept.`;
     if (expected === null) throw new Error(incomplete);
     add(page1);
+    if (saved?.length === expected && !page1.skipped && page1.films.every((film, i) => film.path === saved[i].path)) {
+      for (const { title, year, path: path2 } of saved.slice(page1.films.length)) found.set(path2, { title, year, path: path2 });
+      found.unchanged = true;
+      return found;
+    }
     const pages = page1.next === `${first}page/2/` ? Math.ceil(expected / (page1.films.length + page1.skipped)) : 1;
     if (pages > 1 && pages <= 1e3) {
       const numbers = Array.from({ length: pages - 1 }, (_, i) => i + 2);
       const results = await pool(numbers, REQUEST_CONCURRENCY, (n) => this.fetchPage(`${first}page/${n}/`).then(parseList).catch(() => null));
+      if (results.includes(null)) results.forEach((page, i) => {
+        if (page?.films.length) loaded.set(`${first}page/${numbers[i]}/`, page);
+      });
       if (results.every((page) => page?.films.length) && !results.at(-1).next) {
         for (const parsed of results) add(parsed);
         if (finished()) return found;
@@ -3436,7 +3466,7 @@ module.exports = class LetterboxdLibrary extends Plugin {
     while (path) {
       if (seen.has(path) || seen.size >= 1e3) throw new Error(incomplete);
       seen.add(path);
-      const parsed = parseList(await this.fetchPage(path));
+      const parsed = loaded.get(path) || parseList(await this.fetchPage(path));
       add(parsed);
       path = parsed.next;
     }
@@ -3452,18 +3482,26 @@ module.exports = class LetterboxdLibrary extends Plugin {
     for (const film of saved) if (!logged.has(film.path) && !replaced.has(film)) logged.set(film.path, { ...film });
     return logged;
   }
+  // When Letterboxd asks for fewer requests, details and posters wait for a later refresh.
+  heedLimit({ status, headers = {} }) {
+    if (status !== 429 && status !== 503) return;
+    const seconds = Number(headers["retry-after"] ?? headers["Retry-After"]);
+    this.quietUntil = Date.now() + 1e3 * Math.min(3600, seconds > 0 ? seconds : 60);
+  }
   async metadata(film) {
     const url = filmUrl(film);
     if (!url) throw new Error("Invalid film URL.");
     const response = await request({ url, throw: false });
+    this.heedLimit(response);
     if (response.status !== 200) throw new Error(`Letterboxd returned HTTP ${response.status}.`);
     return parseMetadata(response.text);
   }
   // Loads details into the given films. Returns how many still have none; the next refresh tries those again.
-  async loadDetails(films, label) {
+  // `save` runs every so often along the way.
+  async loadDetails(films, label, save) {
     let done = 0, failedInRow = 0;
     await pool(films, REQUEST_CONCURRENCY, async (film) => {
-      if (this.unloaded || failedInRow >= DETAIL_FAILURE_LIMIT) return;
+      if (this.unloaded || failedInRow >= DETAIL_FAILURE_LIMIT || Date.now() < this.quietUntil) return;
       try {
         Object.assign(film, await this.metadata(film));
         if (film.year == null && film.releaseDate) film.year = Number(film.releaseDate.slice(0, 4));
@@ -3476,6 +3514,8 @@ module.exports = class LetterboxdLibrary extends Plugin {
         this.progress = `${label} ${done}/${films.length}`;
         this.updateStatus();
       }
+      if (save && done % DETAILS_PER_SAVE === 0 && done < films.length) await save().catch(() => {
+      });
     });
     return films.filter((film) => !film.metadataAt).length;
   }
@@ -3488,9 +3528,10 @@ module.exports = class LetterboxdLibrary extends Plugin {
     const wanted = films.filter(wantsPoster);
     let done = 0, failedInRow = 0;
     await pool(wanted, REQUEST_CONCURRENCY, async (film) => {
-      if (this.unloaded || failedInRow >= DETAIL_FAILURE_LIMIT) return;
+      if (this.unloaded || failedInRow >= DETAIL_FAILURE_LIMIT || Date.now() < this.quietUntil) return;
       try {
         const response = await request({ url: `https://letterboxd.com${film.path}poster/std/${film.posterId}/230/`, throw: false });
+        this.heedLimit(response);
         const url = response.status === 200 && smallPoster(JSON.parse(response.text).url);
         if (!url) throw new Error("No poster.");
         film.ownPoster = { id: film.posterId, url };
@@ -3519,6 +3560,17 @@ module.exports = class LetterboxdLibrary extends Plugin {
     } catch {
     }
     return film.backdrop || null;
+  }
+  // Saves and shows the details loaded so far. The lists themselves are the same, so their history stays as it is.
+  saveDetails(films, watchlist) {
+    return this.enqueueSave(async () => {
+      if (this.unloaded || this.outdated) return;
+      const copy = (films2) => films2.map((film) => ({ ...film })), data = { ...this.data, films: copy(films), ...watchlist ? { watchlist: { ...watchlist, films: copy(watchlist.films) } } : {}, settings: this.settings };
+      const waiting = [...this.data.films, ...this.activeWatchlist()].some((film) => !film.metadataAt);
+      await this.saveData(data);
+      this.data = data;
+      if (waiting) this.redraw();
+    });
   }
   // Saves and shows copies of the lists, because the originals are still being filled in.
   async commitEarly(next) {
@@ -3715,7 +3767,8 @@ module.exports = class LetterboxdLibrary extends Plugin {
     try {
       const username = validUsername(this.settings.username);
       const rss = this.fetchPage(`/${username}/rss/`).then(parseRecentLogs).catch(() => []);
-      const watchlistPages = this.listFilms(`/${username}/watchlist/`).catch((error) => error);
+      const savedWatchlist = this.data.watchlist, fullSync = savedWatchlist?.username === this.settings.username && !savedWatchlist.imported && Date.now() - Date.parse(savedWatchlist.fullSync || "") < WATCHLIST_FULL_AGE ? savedWatchlist.fullSync : null;
+      const watchlistPages = this.listFilms(`/${username}/watchlist/`, fullSync && savedWatchlist.films).catch((error) => error);
       let watchedError;
       let found = await this.listFilms(`/${username}/films/by/date/`).catch((error) => {
         watchedError = error;
@@ -3753,8 +3806,15 @@ module.exports = class LetterboxdLibrary extends Plugin {
       const unmatched = found?.skipped ? this.activeFilms().filter((film) => !matched.has(film)) : [];
       if (unmatched.length <= found?.skipped) films.push(...unmatched);
       const age = (film) => Date.now() - (Date.parse(film.metadataAt || "") || 0);
+      if (found) {
+        const planned = new Map(this.activeWatchlist().filter((film) => film.metadataAt).map((film) => [film.path, film]));
+        for (const film of films) if (!film.metadataAt && planned.has(film.path)) {
+          Object.assign(film, detailFields(planned.get(film.path)));
+          film.year ?? (film.year = planned.get(film.path).year);
+        }
+      }
       const missing = found ? films.filter((film) => !film.metadataAt) : [];
-      const stale = found ? films.filter((film) => film.metadataAt && age(film) > METADATA_MAX_AGE).sort((a, b) => age(b) - age(a)).slice(0, STALE_PER_REFRESH) : [];
+      const stale = found && !this.copying ? films.filter((film) => film.metadataAt && age(film) > METADATA_MAX_AGE).sort((a, b) => age(b) - age(a)).slice(0, STALE_PER_REFRESH) : [];
       const watchlistFound = await watchlistPages;
       let watchlist = this.data.watchlist?.username === this.settings.username ? this.data.watchlist : null;
       this.watchlistError = "";
@@ -3766,12 +3826,12 @@ module.exports = class LetterboxdLibrary extends Plugin {
           return { ...old ? detailFields(old) : {}, title: f.title, year: f.year ?? old?.year ?? null, path: f.path, addedOrder: index };
         });
         missing.push(...items.filter((item) => !item.metadataAt && (!found || !libraryByPath.has(item.path))));
-        watchlist = { username: this.settings.username, films: items, lastSync: (/* @__PURE__ */ new Date()).toISOString() };
+        watchlist = { username: this.settings.username, films: items, lastSync: (/* @__PURE__ */ new Date()).toISOString(), fullSync: watchlistFound.unchanged ? fullSync : (/* @__PURE__ */ new Date()).toISOString() };
       } else this.watchlistError = watchlist?.imported ? "Showing your imported watchlist. The live watchlist is private or unavailable." : `Watchlist unavailable.${/unfamiliar|incomplete/.test(watchlistFound?.message || "") ? "" : " It may be private."}${watchlistFound?.message ? " " + watchlistFound.message : ""}`;
       const backfill = found && !this.copying ? films.filter((film) => film.metadataAt && (!film.directors || this.settings.showBackdrops && film.backdrop === void 0) && !stale.includes(film)).slice(0, BACKFILL_PER_REFRESH) : [];
       const library = () => ({ films, username: this.settings.username, lastSync: (/* @__PURE__ */ new Date()).toISOString(), watchlist });
-      if (found && missing.length + backfill.length + (this.copying || !this.settings.ownPosters ? 0 : films.filter(wantsPoster).length) > EARLY_SAVE_SIZE && !await this.commitEarly(library())) return false;
-      const failed = await this.loadDetails([...missing, ...stale, ...backfill], missing.length || backfill.length ? "Loading film details\u2026" : "");
+      if (found && missing.length + stale.length + backfill.length + (this.copying || !this.settings.ownPosters ? 0 : films.filter(wantsPoster).length) > EARLY_SAVE_SIZE && !await this.commitEarly(library())) return false;
+      const failed = await this.loadDetails([...missing, ...stale, ...backfill], missing.length || backfill.length ? "Loading film details\u2026" : "", found && (() => this.saveDetails(films, watchlist)));
       if (found && !this.copying && this.settings.ownPosters) await this.loadPosters(films);
       if (watchlistFound instanceof Map) for (const item of watchlist.films) {
         const watched = libraryByPath.get(item.path);

@@ -104,6 +104,8 @@ function renderCalendar(panel, data, show, now = new Date()) {
   const DAYS = 7, start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
   start.setDate(start.getDate()-(start.getDay()+6)%7-52*DAYS);
   const today = dayKey(now), label = (day, style) => new Intl.DateTimeFormat(undefined, style).format(noon(day)), films = count => `${count} ${count === 1 ? 'film' : 'films'}`;
+  // Making a date format takes far longer than using it, and there are over 300 days to name.
+  const dayName = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }), monthName = new Intl.DateTimeFormat(undefined, { month: 'short' });
   const section = panel.createEl('section', { cls: 'lb-facts-panel lb-wide lb-calendar-panel' });
   section.createDiv({ text: 'Your year in films', cls: 'lb-section-title' });
   const subtitle = section.createDiv({ cls: 'lb-chart-subtitle' });
@@ -111,13 +113,13 @@ function renderCalendar(panel, data, show, now = new Date()) {
   let total = 0, active = 0, month = -1;
   for(let week=0;week<53;week++) {
     // A month is named above the first full week in it.
-    if(start.getMonth() !== month) { if(week < 50)grid.createSpan({ text: label(dayKey(start), { month: 'short' }), cls: 'lb-calendar-month' }).style.gridColumn = `${week+1} / span 4`; month = start.getMonth(); }
+    if(start.getMonth() !== month) { if(week < 50)grid.createSpan({ text: monthName.format(start), cls: 'lb-calendar-month' }).style.gridColumn = `${week+1} / span 4`; month = start.getMonth(); }
     for(let i=0;i<DAYS;i++) {
-      const day = dayKey(start), count = data.days.get(day) || 0;
+      const day = dayKey(start), count = data.days.get(day) || 0, name = day > today ? '' : dayName.format(start);
       start.setDate(start.getDate()+1);
       if(day > today)continue;
       total += count; active += Number(count > 0);
-      const cell = grid.createSpan({ cls: `lb-day lb-day-${Math.min(count, 4)}`, attr: { title: `${label(day, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}: ${count ? films(count) : 'no films'}` } });
+      const cell = grid.createSpan({ cls: `lb-day lb-day-${Math.min(count, 4)}`, attr: { title: `${name}: ${count ? films(count) : 'no films'}` } });
       cell.style.gridColumn = String(week+1); cell.style.gridRow = String(i+2);
       if(count)cell.addEventListener('click', () => show(`watched:${day}`));
     }
