@@ -667,6 +667,15 @@ test('grid view shows posters in both tabs, opens a film and is remembered',asyn
   buttonOf(root,'Watchlist').click();assert.equal(root.querySelector('a.lb-card').getAttribute('href'),'https://letterboxd.com/film/later/');
   root.querySelector('[aria-label="List view"]').click();await settle();assert.equal(root.querySelectorAll('.lb-watchlist .lb-film').length,1);
 });
+test('the wall makes your best films big, in your library and by average on the watchlist',async()=>{
+  const h=await loaded();h.plugin.data.films=Array.from({length:20},(_,i)=>({title:`Film ${i}`,year:2020,path:`/film/film-${i}/`,poster:'https://a.ltrbxd.com/x-0-70-0-105-crop.jpg',rating:i<2 ? 5 : i<8 ? 4 : null}));
+  const root=h.render();root.querySelector('[aria-label^="Poster wall"]').click();await settle();
+  assert.equal(h.plugin.saved.settings.layout,'wall');assert.equal(root.querySelectorAll('.lb-wall > .lb-card').length,20);
+  const big=[...root.querySelectorAll('.lb-card-big')];assert.deepEqual(big.map(card=>card.querySelector('.lb-card-title').textContent).sort(),['Film 0','Film 1']);assert.match(big[0].querySelector('img').getAttribute('src'),/-0-300-0-450-/);
+  h.plugin.data.watchlist={username:'reader_one',films:Array.from({length:10},(_,i)=>({title:`Later ${i}`,year:2022,path:`/film/later-${i}/`,average:3+i/10,addedOrder:i}))};
+  buttonOf(root,'Watchlist').click();assert.deepEqual([...root.querySelectorAll('.lb-card-wrap.lb-card-big .lb-card-title')].map(el=>el.textContent),['Later 9']);
+  assert.equal(h.render('layout: wall').querySelectorAll('.lb-wall').length,1);
+});
 test('Live Preview controls do not send mouse or typing events to the note editor',async()=>{
   const h=await loaded();h.plugin.data.films[0].reviews=[{id:'one',text:'Review',source:'export'}];
   const root=h.render(),editor=h.document.createElement('div');root.parentNode.replaceChild(editor,root);editor.append(root);

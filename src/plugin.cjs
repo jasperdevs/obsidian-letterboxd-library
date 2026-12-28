@@ -4,6 +4,7 @@ const { inflateSync } = require('./inflate.mjs');
 const { INTRO, parseDiary, changeDiary, findFilm, renderDiary, today } = require('./diary.cjs');
 const { FilmNotes, SHELF, filmNote, noteName, renderNoteButton } = require('./film-notes.cjs');
 const NoteSuggest = require('./note-suggest.cjs');
+const { standouts } = require('./wall.cjs');
 const { searchFilms, prepareSearch } = require('./search.cjs');
 const { insights, topNames, renderGroups } = require('./insights.cjs');
 const { Besties, renderBesties, parseFavorites, parsePeople, combinations } = require('./besties.cjs');
@@ -501,7 +502,7 @@ function blockOptions(source) {
   for(const line of source.split('\n').map(line => line.trim()).filter(Boolean)) {
     const [, name, value] = /^(\w+)\s*:\s*(.+)$/.exec(line) || [], key = name?.toLowerCase(), choice = value?.toLowerCase();
     if(key === 'tab' && ['library','watchlist','stats'].includes(choice))options.tab = choice;
-    else if(key === 'layout' && ['list','grid'].includes(choice))options.layout = choice;
+    else if(key === 'layout' && ['list','grid','wall'].includes(choice))options.layout = choice;
     else if(key === 'limit' && /^[1-9]\d{0,3}$/.test(value))options.limit = Number(value);
     else if(key === 'search')options.search = value;
     else wrong.push(line);
@@ -559,7 +560,7 @@ class LibraryBlock extends MarkdownRenderChild {
   }
   layoutButtons(parent) {
     const p = this.plugin, group = parent.createDiv({ cls: 'lb-layout', attr: { role: 'group', 'aria-label': 'Layout' } });
-    for(const [layout,icon,label] of [['list','list','List view'],['grid','layout-grid','Grid view']])
+    for(const [layout,icon,label] of [['list','list','List view'],['grid','layout-grid','Grid view'],['wall','layout-dashboard','Poster wall, favorites are bigger']])
       this.iconButton(group, icon, label, () => p.saveSettings({ layout })).setAttribute('aria-pressed', String(p.settings.layout === layout));
   }
   // Redraws the private diary sections on screen without touching the rest of the list.
@@ -602,7 +603,7 @@ class LibraryBlock extends MarkdownRenderChild {
     this.listObserver?.disconnect();
     root.empty(); root.addClass('letterboxd-library'); this.diarySections = []; this.noteMarks = [];
     if(this.embed)root.addClass('lb-embed');
-    if(this.wrongOptions.length)root.createDiv({ cls: 'lb-status lb-error', text: `Not understood: ${this.wrongOptions.join(', ')}. You can use tab (library, watchlist, stats), search, limit and layout (list, grid).` });
+    if(this.wrongOptions.length)root.createDiv({ cls: 'lb-status lb-error', text: `Not understood: ${this.wrongOptions.join(', ')}. You can use tab (library, watchlist, stats), search, limit and layout (list, grid, wall).` });
     const films = p.activeFilms();
     const header = root.createDiv({ cls: 'lb-header' });
     const profile = header.createEl('a', { cls: 'lb-profile', href: p.settings.username ? `https://letterboxd.com/${p.settings.username}/` : 'https://letterboxd.com/', attr: { target: '_blank', rel: 'noopener noreferrer' } });
@@ -785,10 +786,10 @@ class LibraryBlock extends MarkdownRenderChild {
     clear.addEventListener('click',()=>{this.filter='all';this.ratingFilter='all';this.decade='all';this.query='';this.sort='logged';this.direction='desc';this.page=0;this.render();});
     const resultCount=filters.createSpan({cls:'lb-result-count',attr:{role:'status','aria-live':'polite'}});
     this.layoutButtons(filters);
-    const grid = this.layout === 'grid';
+    const grid = this.layout !== 'list', gridClass = this.layout === 'wall' ? 'lb-grid lb-wall' : 'lb-grid';
     const heading = this.columnHeading(root);
     heading.hidden = grid;
-    const list = root.createDiv({ cls: grid ? 'lb-grid' : 'lb-list' });
+    const list = root.createDiv({ cls: grid ? gridClass : 'lb-list' });
     const pagination=root.createEl('nav',{cls:'lb-pagination',attr:{'aria-label':'Film pages'}});
     const pageOptions=pagination.createDiv({cls:'lb-page-options'});
     const range=pageOptions.createSpan({cls:'lb-page-range',attr:{role:'status','aria-live':'polite'}});
@@ -817,6 +818,7 @@ class LibraryBlock extends MarkdownRenderChild {
       previous.disabled=this.page===0;next.disabled=this.page===pages-1;
       if(pageSelect.options.length!==pages){pageSelect.empty();for(let i=0;i<pages;i++)pageSelect.createEl('option',{value:String(i),text:String(i+1)});}
       pageSelect.value=String(this.page);totalLabel.textContent=`of ${pages}`;
+      if(this.layout === 'wall')this.big = standouts(filtered, visible, { usual: films, size: LIST_BATCH });
       this.fillList(list, visible, film => grid ? this.filmCard(list, film, true) : this.filmRow(list, film, true), keep);
     };
     const changePage=value=>{this.page=value;draw();(grid ? filters : heading).scrollIntoView?.({block:'start'});};
@@ -854,9 +856,11 @@ class LibraryBlock extends MarkdownRenderChild {
     const poster = card.createDiv({ cls: 'lb-card-poster' });
     // The title sits behind the poster and shows when there is no image.
     poster.createSpan({ text: film.title });
-    const src = p.settings.showPosters && smallPoster(film.poster, 150, 225);
+    const big = this.layout === 'wall' && this.big.has(film), [size, sharp] = big ? [[300, 450], [600, 900]] : [[150, 225], [230, 345]];
+    if(big)(own ? card : grid).classList.add('lb-card-big');
+    const src = p.settings.showPosters && smallPoster(film.poster, ...size);
     if(src) {
-      const image = poster.createEl('img', { attr: { src, srcset: `${src} 1x, ${smallPoster(film.poster, 230, 345)} 2x`, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' } });
+      const image = poster.createEl('img', { attr: { src, srcset: `${src} 1x, ${smallPoster(film.poster, ...sharp)} 2x`, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' } });
       image.addEventListener('error', () => image.remove(), { once: true });
     }
     card.createDiv({ text: film.title, cls: 'lb-card-title', attr: { title: film.title } });
@@ -987,12 +991,12 @@ class LibraryBlock extends MarkdownRenderChild {
     copy.disabled = Boolean(p.copying || (p.syncing && !p.refreshPromise));
     copy.addEventListener('click', () => p.copyWatchlist());
     this.layoutButtons(filters);
-    const grid = this.layout === 'grid';
+    const grid = this.layout !== 'list', gridClass = this.layout === 'wall' ? 'lb-grid lb-wall' : 'lb-grid';
     const pickArea = wrap.createDiv({ cls: 'lb-pick-area' });
     const heading = wrap.createDiv({ cls: 'lb-columns' });
     const count = heading.createSpan({ attr: { role: 'status', 'aria-live': 'polite' } });
     if(!grid)heading.createSpan({ text: 'Avg', attr: { title: 'Letterboxd average out of 5' } });
-    const list = wrap.createDiv({ cls: grid ? 'lb-grid' : 'lb-list' });
+    const list = wrap.createDiv({ cls: grid ? gridClass : 'lb-list' });
     const navigation = wrap.createDiv({ cls: 'lb-page-navigation' });
     const previous = navigation.createEl('button', { text: 'Previous', attr: { 'aria-label': 'Previous watchlist page' } });
     const position = navigation.createSpan();
@@ -1031,6 +1035,8 @@ class LibraryBlock extends MarkdownRenderChild {
       // The picked film stays on screen while the list below it is redrawn.
       this.noteMarks = this.noteMarks.filter(mark => pickArea.contains(mark.el));
       if(!filtered.length)list.createDiv({ text: 'No films found.', cls: 'lb-empty' });
+      // Nothing here has been watched, so the Letterboxd average decides.
+      if(this.layout === 'wall')this.big = standouts(filtered, visible, { rating: () => null, size: LIST_BATCH });
       this.fillList(list, visible, film => grid ? this.filmCard(list, film, false) : this.filmRow(list, film, false), keep);
       navigation.hidden = pages === 1; previous.disabled = this.page === 0; next.disabled = this.page === pages-1;
       position.textContent = `Page ${this.page+1} of ${pages}`;

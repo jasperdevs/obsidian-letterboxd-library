@@ -734,6 +734,38 @@ var require_note_suggest = __commonJS({
   }
 });
 
+// src/wall.cjs
+var require_wall = __commonJS({
+  "src/wall.cjs"(exports2, module2) {
+    var SHARE = 0.12;
+    var known = (value) => typeof value === "number" && Number.isFinite(value);
+    function standouts2(all, shown, { rating = (film) => film.rating, usual = all, size = 25 } = {}) {
+      const rated = usual.map(rating).filter(known).sort((a, b) => a - b), median = rated[Math.floor(rated.length / 2)] ?? 0;
+      const good = (film) => known(rating(film)) && (rating(film) >= 4 || rating(film) > median);
+      const seen = (film) => Math.min(film.watched?.length || 0, 99);
+      const better = (a, b) => (rating(b) ?? -1) - (rating(a) ?? -1) || seen(b) - seen(a) || (b.average || 0) - (a.average || 0);
+      const wanted = Math.max(1, Math.floor(all.length * SHARE)), best = all.filter(good).sort(better), picked = /* @__PURE__ */ new Set();
+      for (let i = 0; i < best.length; ) {
+        let end = i;
+        while (end < best.length && rating(best[end]) === rating(best[i])) end++;
+        if (i && end > wanted) break;
+        for (; i < end; i++) picked.add(best[i]);
+      }
+      if (best.length < wanted) {
+        const rest = all.filter((film) => !known(rating(film)) && (seen(film) > 1 || known(film.average)));
+        for (const film of rest.sort((a, b) => (seen(b) > 1) - (seen(a) > 1) || better(a, b)).slice(0, wanted - picked.size)) picked.add(film);
+      }
+      const big = /* @__PURE__ */ new Set();
+      for (let i = 0; i < shown.length; i += size) {
+        const part = shown.slice(i, i + size);
+        for (const film of part.filter((film2) => picked.has(film2)).sort(better).slice(0, Math.floor(part.length / 3))) big.add(film);
+      }
+      return big;
+    }
+    module2.exports = { standouts: standouts2 };
+  }
+});
+
 // src/search.cjs
 var require_search = __commonJS({
   "src/search.cjs"(exports2, module2) {
@@ -1110,6 +1142,7 @@ var { inflateSync: inflateSync2 } = (init_inflate(), __toCommonJS(inflate_export
 var { INTRO, parseDiary, changeDiary, findFilm, renderDiary, today } = require_diary();
 var { FilmNotes, SHELF, filmNote, noteName, renderNoteButton } = require_film_notes();
 var NoteSuggest = require_note_suggest();
+var { standouts } = require_wall();
 var { searchFilms, prepareSearch } = require_search();
 var { insights, topNames, renderGroups } = require_insights();
 var { Besties, renderBesties, parseFavorites, parsePeople, combinations } = require_besties();
@@ -1681,7 +1714,7 @@ function blockOptions(source) {
   for (const line of source.split("\n").map((line2) => line2.trim()).filter(Boolean)) {
     const [, name, value] = /^(\w+)\s*:\s*(.+)$/.exec(line) || [], key = name?.toLowerCase(), choice = value?.toLowerCase();
     if (key === "tab" && ["library", "watchlist", "stats"].includes(choice)) options.tab = choice;
-    else if (key === "layout" && ["list", "grid"].includes(choice)) options.layout = choice;
+    else if (key === "layout" && ["list", "grid", "wall"].includes(choice)) options.layout = choice;
     else if (key === "limit" && /^[1-9]\d{0,3}$/.test(value)) options.limit = Number(value);
     else if (key === "search") options.search = value;
     else wrong.push(line);
@@ -1761,7 +1794,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
   }
   layoutButtons(parent) {
     const p = this.plugin, group = parent.createDiv({ cls: "lb-layout", attr: { role: "group", "aria-label": "Layout" } });
-    for (const [layout, icon, label] of [["list", "list", "List view"], ["grid", "layout-grid", "Grid view"]])
+    for (const [layout, icon, label] of [["list", "list", "List view"], ["grid", "layout-grid", "Grid view"], ["wall", "layout-dashboard", "Poster wall, favorites are bigger"]])
       this.iconButton(group, icon, label, () => p.saveSettings({ layout })).setAttribute("aria-pressed", String(p.settings.layout === layout));
   }
   // Redraws the private diary sections on screen without touching the rest of the list.
@@ -1813,7 +1846,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
     this.diarySections = [];
     this.noteMarks = [];
     if (this.embed) root.addClass("lb-embed");
-    if (this.wrongOptions.length) root.createDiv({ cls: "lb-status lb-error", text: `Not understood: ${this.wrongOptions.join(", ")}. You can use tab (library, watchlist, stats), search, limit and layout (list, grid).` });
+    if (this.wrongOptions.length) root.createDiv({ cls: "lb-status lb-error", text: `Not understood: ${this.wrongOptions.join(", ")}. You can use tab (library, watchlist, stats), search, limit and layout (list, grid, wall).` });
     const films = p.activeFilms();
     const header = root.createDiv({ cls: "lb-header" });
     const profile = header.createEl("a", { cls: "lb-profile", href: p.settings.username ? `https://letterboxd.com/${p.settings.username}/` : "https://letterboxd.com/", attr: { target: "_blank", rel: "noopener noreferrer" } });
@@ -2080,10 +2113,10 @@ var LibraryBlock = class extends MarkdownRenderChild {
     });
     const resultCount = filters.createSpan({ cls: "lb-result-count", attr: { role: "status", "aria-live": "polite" } });
     this.layoutButtons(filters);
-    const grid = this.layout === "grid";
+    const grid = this.layout !== "list", gridClass = this.layout === "wall" ? "lb-grid lb-wall" : "lb-grid";
     const heading = this.columnHeading(root);
     heading.hidden = grid;
-    const list = root.createDiv({ cls: grid ? "lb-grid" : "lb-list" });
+    const list = root.createDiv({ cls: grid ? gridClass : "lb-list" });
     const pagination = root.createEl("nav", { cls: "lb-pagination", attr: { "aria-label": "Film pages" } });
     const pageOptions = pagination.createDiv({ cls: "lb-page-options" });
     const range = pageOptions.createSpan({ cls: "lb-page-range", attr: { role: "status", "aria-live": "polite" } });
@@ -2121,6 +2154,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
       }
       pageSelect.value = String(this.page);
       totalLabel.textContent = `of ${pages}`;
+      if (this.layout === "wall") this.big = standouts(filtered, visible, { usual: films, size: LIST_BATCH });
       this.fillList(list, visible, (film) => grid ? this.filmCard(list, film, true) : this.filmRow(list, film, true), keep);
     };
     const changePage = (value) => {
@@ -2184,9 +2218,11 @@ var LibraryBlock = class extends MarkdownRenderChild {
     card.addEventListener("contextmenu", (event) => this.filmMenu(event, film));
     const poster = card.createDiv({ cls: "lb-card-poster" });
     poster.createSpan({ text: film.title });
-    const src = p.settings.showPosters && smallPoster(film.poster, 150, 225);
+    const big = this.layout === "wall" && this.big.has(film), [size, sharp] = big ? [[300, 450], [600, 900]] : [[150, 225], [230, 345]];
+    if (big) (own ? card : grid).classList.add("lb-card-big");
+    const src = p.settings.showPosters && smallPoster(film.poster, ...size);
     if (src) {
-      const image = poster.createEl("img", { attr: { src, srcset: `${src} 1x, ${smallPoster(film.poster, 230, 345)} 2x`, alt: "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" } });
+      const image = poster.createEl("img", { attr: { src, srcset: `${src} 1x, ${smallPoster(film.poster, ...sharp)} 2x`, alt: "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" } });
       image.addEventListener("error", () => image.remove(), { once: true });
     }
     card.createDiv({ text: film.title, cls: "lb-card-title", attr: { title: film.title } });
@@ -2327,12 +2363,12 @@ var LibraryBlock = class extends MarkdownRenderChild {
     copy.disabled = Boolean(p.copying || p.syncing && !p.refreshPromise);
     copy.addEventListener("click", () => p.copyWatchlist());
     this.layoutButtons(filters);
-    const grid = this.layout === "grid";
+    const grid = this.layout !== "list", gridClass = this.layout === "wall" ? "lb-grid lb-wall" : "lb-grid";
     const pickArea = wrap.createDiv({ cls: "lb-pick-area" });
     const heading = wrap.createDiv({ cls: "lb-columns" });
     const count = heading.createSpan({ attr: { role: "status", "aria-live": "polite" } });
     if (!grid) heading.createSpan({ text: "Avg", attr: { title: "Letterboxd average out of 5" } });
-    const list = wrap.createDiv({ cls: grid ? "lb-grid" : "lb-list" });
+    const list = wrap.createDiv({ cls: grid ? gridClass : "lb-list" });
     const navigation = wrap.createDiv({ cls: "lb-page-navigation" });
     const previous = navigation.createEl("button", { text: "Previous", attr: { "aria-label": "Previous watchlist page" } });
     const position = navigation.createSpan();
@@ -2378,6 +2414,7 @@ var LibraryBlock = class extends MarkdownRenderChild {
       count.textContent = `${filtered.length} ${filtered.length === 1 ? "film" : "films"} to watch${note}`;
       this.noteMarks = this.noteMarks.filter((mark) => pickArea.contains(mark.el));
       if (!filtered.length) list.createDiv({ text: "No films found.", cls: "lb-empty" });
+      if (this.layout === "wall") this.big = standouts(filtered, visible, { rating: () => null, size: LIST_BATCH });
       this.fillList(list, visible, (film) => grid ? this.filmCard(list, film, false) : this.filmRow(list, film, false), keep);
       navigation.hidden = pages === 1;
       previous.disabled = this.page === 0;

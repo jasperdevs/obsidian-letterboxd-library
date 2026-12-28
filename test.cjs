@@ -237,3 +237,24 @@ test('insights count activity, reviews and the names you watch most',()=>{
 test('besties look up every combination of favorites, all four first',()=>{
  const groups=combinations([1,2,3,4]);assert.equal(groups.length,11);assert.equal(groups[0].length,4);assert.equal(groups.at(-1).length,2);assert.equal(combinations([]).length,0);
 });
+test('big posters on the wall make sense however someone rates', () => {
+  const { standouts } = require('./src/wall.cjs');
+  const make = (n, more) => Array.from({ length: n }, (_, i) => ({ id: i, rating: null, ...more(i) }));
+  const ids = (films, shown = films, options) => [...standouts(films, shown, options)].map(film => film.id).sort((a, b) => a-b);
+  // Nobody rated anything: rewatched films first, then the highest averages.
+  assert.deepEqual(ids(make(25, i => ({ average: i/10, watched: i === 3 ? ['a','b'] : ['a'] }))), [3, 23, 24]);
+  // Only a few ratings: those count, the average fills the rest, and a film rated low is never big.
+  assert.deepEqual(ids(make(25, i => ({ rating: i === 0 ? 5 : i === 1 ? 1 : null, average: i === 1 ? 5 : i/10 }))), [0, 23, 24]);
+  // Everything rated the same: still a mix of sizes.
+  const same = ids(make(50, () => ({ rating: 5 })));
+  assert.equal(same.length, 16);
+  // A strict rater's best films are big although they are below 4 stars.
+  assert.deepEqual(ids(make(25, i => ({ rating: i < 2 ? 3 : 1.5 }))), [0, 1]);
+  // Sorted by rating, the first page is not all big, and showing only low ratings makes nothing big.
+  const sorted = make(400, i => ({ rating: i < 40 ? 5 : i < 200 ? 3.5 : 2 }));
+  assert.equal(ids(sorted, sorted.slice(0, 25)).length, 8);
+  assert.deepEqual(ids(sorted.slice(200), sorted.slice(200), { usual: sorted }), []);
+  // Too few films, or nothing known about them: every poster is the same size.
+  assert.deepEqual(ids([]), []); assert.deepEqual(ids(make(2, () => ({ rating: 5 }))), []);
+  assert.deepEqual(ids(make(30, () => ({}))), []);
+});
