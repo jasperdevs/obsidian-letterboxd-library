@@ -563,6 +563,20 @@ test('film notes work from the grid, its film window and the watchlist, and neve
   assert.equal(h.app.openedFile,'Later - Part 1-2 (2027).md');assert.match(h.files.get('Later - Part 1-2 (2027).md'),/\nrating:\n[\s\S]*## Notes\n\n$/);
   h.app.vault.create=async()=>{throw new Error('disk full');};assert.equal(await h.plugin.openFilmNote({title:'Broken',year:2000,path:'/film/broken/'}),false);assert.match(h.notices.at(-1),/Could not open a note for Broken/);
 });
+test('the library and the watchlist each open in the order last chosen for them',async()=>{
+  const h=await loaded(),tab=(root,name)=>[...root.querySelectorAll('.lb-nav button')].find(b=>b.textContent===name).click();
+  const order=(root,list)=>(list?['Sort watchlist','Watchlist sort direction']:['Sort films','Sort direction']).map(label=>root.querySelector(`[aria-label="${label}"]`).value).join();
+  const choose=(root,label,value)=>{const el=root.querySelector(`[aria-label="${label}"]`);el.value=value;el.dispatchEvent(new h.dom.window.Event('change'));};
+  const films=['Alpha','Beta'].map((title,i)=>({title,year:2000+i,path:`/film/w-${i}/`,addedOrder:i}));h.plugin.data.watchlist={username:'reader_one',films};
+  const first=h.render(),other=h.render();
+  choose(first,'Sort films','title');choose(first,'Sort direction','asc');
+  tab(other,'Watchlist');assert.equal(order(other,true),'added,desc');choose(other,'Sort watchlist','year');await settle();
+  assert.equal(h.plugin.saved.settings.librarySort,'title','sorting one tab in another note leaves the other tab alone');
+  const again=h.render();assert.equal(order(again),'title,asc');tab(again,'Watchlist');assert.equal(order(again,true),'year,desc');
+  assert.equal(again.querySelector('.lb-watchlist .lb-film-title').textContent,'Beta');
+  const pick=h.render('limit: 1');assert.equal(order(pick),'logged,desc');choose(pick,'Sort films','rating');await settle();assert.equal(h.plugin.settings.librarySort,'title');
+  tab(again,'Library');[...again.querySelectorAll('button')].find(b=>b.textContent==='Reset').click();await settle();assert.equal(order(h.render()),'logged,desc');
+});
 test('a code block can show one view, search or number of films, and says what it does not understand',async()=>{
   const h=await loaded(),titles=root=>[...root.querySelectorAll('.lb-film-title')].map(el=>el.textContent);
   assert.deepEqual(titles(h.render('search: 4 stars or more\nlimit: 1')),['Alpha']);assert.deepEqual(titles(h.render('search: beta')),['Beta']);

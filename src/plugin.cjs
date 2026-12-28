@@ -13,7 +13,7 @@ const pageSize = value => PAGE_SIZES.includes(value) ? value : 50;
 const LIBRARY_VIEW = 'letterboxd-library-view';
 // Every tab except the library can be turned off: tab, name, setting.
 const OPTIONAL_TABS = [['watchlist','Watchlist','showWatchlist'],['stats','Stats','showStats'],['besties','Besties','showBesties']];
-const DEFAULT_SETTINGS = { showWatchlist: true, showStats: true, showBesties: true, username: '', notePath: 'Letterboxd.md', showPosters: true, refreshBeforeCopy: true, pageSize: 50, layout: 'wall', wallSize: 'own', ownPosters: true, showBackdrops: true, privateDiary: false, diaryPath: 'Letterboxd private diary.md', filmNotesFolder: 'Film notes', linkPeople: false, savePosters: false };
+const DEFAULT_SETTINGS = { showWatchlist: true, showStats: true, showBesties: true, username: '', notePath: 'Letterboxd.md', showPosters: true, refreshBeforeCopy: true, pageSize: 50, layout: 'wall', wallSize: 'own', ownPosters: true, showBackdrops: true, privateDiary: false, diaryPath: 'Letterboxd private diary.md', filmNotesFolder: 'Film notes', linkPeople: false, savePosters: false, librarySort: 'logged', libraryDirection: 'desc', watchlistSort: 'added', watchlistDirection: 'desc' };
 // Bases, which the film shelf is made of, arrived in this version of Obsidian.
 const BASES_VERSION = '1.9.10';
 const REQUEST_CONCURRENCY = 6;
@@ -570,14 +570,21 @@ class LibraryBlock extends MarkdownRenderChild {
     this.filter = 'all';
     this.query = '';
     this.tab = 'library';
-    this.sort = 'logged';
-    this.direction = 'desc';
+    // Each tab opens in the order last chosen for it. A block with a limit shows a fixed pick of films, so it keeps the usual order.
+    const order = options?.limit ? DEFAULT_SETTINGS : plugin.settings;
+    this.sort = order.librarySort; this.direction = order.libraryDirection;
+    this.watchSort = order.watchlistSort; this.watchDirection = order.watchlistDirection;
     this.ratingFilter = 'all';
     this.decade = 'all';
     this.diarySections = [];
     this.noteMarks = [];
     this.windows = new Set();
     if(options) { this.tab = options.tab || 'library'; this.query = this.watchQuery = options.search || ''; }
+  }
+  // Saves only the tab that was sorted, so another open note cannot put back an older choice for the other one.
+  keepOrder(tab) {
+    if(this.embed?.limit)return;
+    this.plugin.saveSettings(tab === 'library' ? { librarySort: this.sort, libraryDirection: this.direction } : { watchlistSort: this.watchSort, watchlistDirection: this.watchDirection }).catch(() => {});
   }
   get layout() { return this.embed?.layout || this.plugin.settings.layout; }
   onload() {
@@ -953,7 +960,7 @@ class LibraryBlock extends MarkdownRenderChild {
     for(const year of [...new Set(select(films).filter(f=>f.year != null).map(f=>Math.floor(f.year/10)*10))].sort((a,b)=>a-b))decade.createEl('option',{value:String(year),text:`${year}s`});
     decade.value=this.decade;
     const clear=filters.createEl('button',{text:'Reset',cls:'lb-reset',attr:{'aria-label':'Reset filters'}});
-    clear.addEventListener('click',()=>{this.filter='all';this.ratingFilter='all';this.decade='all';this.query='';this.sort='logged';this.direction='desc';this.page=0;this.render();});
+    clear.addEventListener('click',()=>{this.filter='all';this.ratingFilter='all';this.decade='all';this.query='';this.sort='logged';this.direction='desc';this.page=0;this.render();this.keepOrder('library');});
     const resultCount=filters.createSpan({cls:'lb-result-count',attr:{role:'status','aria-live':'polite'}});
     this.layoutButtons(filters);
     const grid = this.layout !== 'list', gridClass = this.layout === 'wall' ? 'lb-grid lb-wall' : 'lb-grid';
@@ -997,8 +1004,8 @@ class LibraryBlock extends MarkdownRenderChild {
     sizeSelect.addEventListener('change',async()=>{this.page=0;await p.saveSettings({pageSize:pageSize(Number(sizeSelect.value))});});
     this.onSearch(search, films, () => { this.query = search.value; this.page=0; }, draw);
     filter.addEventListener('change', () => { this.filter = filter.value; this.page=0; draw(); });
-    sort.addEventListener('change', () => { this.sort = sort.value; this.page=0; draw(); });
-    direction.addEventListener('change',()=>{this.direction=direction.value;this.page=0;draw();});
+    sort.addEventListener('change', () => { this.sort = sort.value; this.page=0; draw(); this.keepOrder('library'); });
+    direction.addEventListener('change',()=>{this.direction=direction.value;this.page=0;draw();this.keepOrder('library');});
     rated.addEventListener('change',()=>{this.ratingFilter=rated.value;this.page=0;draw();});
     decade.addEventListener('change',()=>{this.decade=decade.value;this.page=0;draw();});
     draw(true);
@@ -1208,10 +1215,10 @@ class LibraryBlock extends MarkdownRenderChild {
     search.value = this.watchQuery || '';
     const sort = tools.createEl('select', { attr: { 'aria-label': 'Sort watchlist' } });
     for(const [value,label] of [['added','Date added'],['title','Title'],['year','Release date'],['runtime','Runtime'],['average','Letterboxd rating']])sort.createEl('option', { value, text: label });
-    sort.value = this.watchSort || 'added';
+    sort.value = this.watchSort;
     const direction = tools.createEl('select', { attr: { 'aria-label': 'Watchlist sort direction' } });
     direction.createEl('option', { value: 'asc', text: 'Ascending' }); direction.createEl('option', { value: 'desc', text: 'Descending' });
-    direction.value = this.watchDirection || 'desc';
+    direction.value = this.watchDirection;
     const filters = wrap.createDiv({ cls: 'lb-filters' });
     const type = filters.createEl('select', { attr: { 'aria-label': 'Watchlist film type' } });
     for(const [value,label] of [['all','All films'],['movie','Movies'],['short','Shorts']])type.createEl('option', { value, text: label });
@@ -1274,8 +1281,8 @@ class LibraryBlock extends MarkdownRenderChild {
     previous.addEventListener('click', () => changePage(this.page-1));
     next.addEventListener('click', () => changePage(this.page+1));
     this.onSearch(search, films, () => { this.watchQuery = search.value; this.page = 0; }, draw);
-    sort.addEventListener('change', () => { this.watchSort = sort.value; this.page = 0; draw(); });
-    direction.addEventListener('change', () => { this.watchDirection = direction.value; this.page = 0; draw(); });
+    sort.addEventListener('change', () => { this.watchSort = sort.value; this.page = 0; draw(); this.keepOrder('watchlist'); });
+    direction.addEventListener('change', () => { this.watchDirection = direction.value; this.page = 0; draw(); this.keepOrder('watchlist'); });
     type.addEventListener('change', () => { this.watchType = type.value; this.page = 0; draw(); });
     draw(true);
   }
