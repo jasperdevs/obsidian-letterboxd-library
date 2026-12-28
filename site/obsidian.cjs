@@ -77,7 +77,7 @@ class Plugin {
   async loadData() { return structuredClone(this.saved); }
   async saveData(data) { this.saved = structuredClone(data); }
   registerMarkdownCodeBlockProcessor(_language, callback) { this.processor = callback; }
-  registerView() {} addSettingTab() {} addCommand() {} addRibbonIcon() {} registerEvent() {}
+  registerView() {} addSettingTab() {} addCommand() {} addRibbonIcon() {} registerEvent() {} registerEditorExtension() {}
 }
 class MarkdownRenderChild {
   constructor(el) { this.containerEl = el; }
@@ -156,7 +156,7 @@ class ItemView {}
 class AbstractInputSuggest { constructor(_app, inputEl) { this.inputEl = inputEl; } }
 
 module.exports = {
-  app, Plugin, PluginSettingTab, Setting, Menu, Modal, ItemView, MarkdownRenderChild, AbstractInputSuggest, Notice, setIcon,
+  EditorView: { scrollHandler: { of() {} } }, app, Plugin, PluginSettingTab, Setting, Menu, Modal, ItemView, MarkdownRenderChild, AbstractInputSuggest, Notice, setIcon,
   Platform: { get isMobile() { return innerWidth < 640; } },
   requestUrl: async () => ({ status: 503, text: '' })
 };

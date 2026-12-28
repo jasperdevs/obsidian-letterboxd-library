@@ -58,6 +58,7 @@ function harness({mobile=false}={}) {
     addCommand(command) { this.commands.push(command); }
     addRibbonIcon() {}
     registerEvent(ref) { (this.events ||= []).push(ref); }
+    registerEditorExtension(handler) { this.scrollHandler = handler; }
   }
   class Child { constructor(el) { this.containerEl = el; } registerDomEvent(el,name,handler) {el.addEventListener(name,handler);} }
   class SettingsTab { constructor(app, plugin) { this.app = app; this.plugin = plugin; this.containerEl = document.createElement('div'); } }
@@ -113,7 +114,7 @@ function harness({mobile=false}={}) {
     setIcon: (el, icon) => { el.dataset.icon = icon; },
     requestUrl: async ({ url }) => { requests.push(url); const response = routes.get(url); if (!response) return { status: 403, text: 'blocked' }; return typeof response === 'function' ? response() : response; }
   };
-  const sandbox = { URL, TextDecoder, setTimeout: (run, wait) => setTimeout(run, wait === 30000 ? app.requestTimeout ?? wait : wait), clearTimeout, document, DOMParser: dom.window.DOMParser, navigator: { clipboard: { writeText: async value => copies.push(value) } }, module: { exports: {} }, require: name => {assert.equal(name,'obsidian','mobile runtime must not load Node modules');return api;} };
+  const sandbox = { URL, TextDecoder, AbortController: dom.window.AbortController, window: { setTimeout }, setTimeout: (run, wait) => setTimeout(run, wait === 30000 ? app.requestTimeout ?? wait : wait), clearTimeout, document, DOMParser: dom.window.DOMParser, navigator: { clipboard: { writeText: async value => copies.push(value) } }, module: { exports: {} }, require: name => {if(name==='@codemirror/view')return {EditorView:{scrollHandler:{of:handler=>handler}}};assert.equal(name,'obsidian','mobile runtime must not load Node modules');return api;} };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8'), sandbox);
   const plugin = new sandbox.module.exports();
   app.workspace.ensureSideLeaf=async(type,side,options)=>{app.sideRequest={type,side,options};app.libraryView=plugin.viewFactory({});await app.libraryView.onOpen();return app.libraryView;};
@@ -291,13 +292,15 @@ test('opening a note that starts with the library moves the cursor out of the bl
   text='Intro\n```letterboxd-library\n```';cursor={line:1,ch:3};
   h.plugin.keepLibraryRendered(leaf('source'));assert.equal(cursor.line,3);assert.equal(text,'Intro\n```letterboxd-library\n```\n','a line is added only when the block ends the note');
   cursor={line:0,ch:2};h.plugin.keepLibraryRendered(leaf('source'));assert.equal(cursor.line,0,'a cursor outside the block stays put');
-  const steps=[];editor.setCursor=c=>{cursor=c;steps.push('cursor');};editor.cm={scrollSnapshot:()=>{steps.push('snapshot');return 'place';},dispatch:({effects})=>steps.push(effects)};
-  cursor={line:1,ch:0};h.plugin.keepLibraryRendered(leaf('source'));assert.deepEqual(steps,['snapshot','cursor','place'],'the note stays where it was instead of scrolling to the cursor below the list');
-  const scrolls=[];editor.scrollTo=(_x,y)=>scrolls.push(y);text='```letterboxd-library\n```\n\nMine';cursor={line:2,ch:0};
-  h.plugin.keepLibraryRendered(leaf('source'));assert.deepEqual(scrolls,[],'switching tabs keeps the place in the list');
-  h.plugin.keepLibraryRendered(leaf('source'),true);assert.deepEqual(scrolls,[0],'going back to the note shows the top of the library');
-  cursor={line:3,ch:1};h.plugin.keepLibraryRendered(leaf('source'),true);assert.equal(scrolls.length,1,'a cursor in your own text is left alone');
-  const tab={view:{file:{path:'A.md'}}};assert.deepEqual([h.plugin.newlyOpened(tab),h.plugin.newlyOpened(tab)],[true,false]);tab.view.file={path:'B.md'};assert.equal(h.plugin.newlyOpened(tab),true);
+  const doc=text=>{const lines=text.split('\n');return {line:n=>({text:lines[n-1],number:n}),lineAt:n=>({text:lines[n],number:n+1})};},parked=(text,line)=>h.plugin.scrollHandler({state:{doc:doc(text)}},{head:line});
+  assert.equal(parked('```letterboxd-library\n```\n',2),true,'the note is not scrolled to the cursor parked below the list');
+  assert.equal(parked('Intro\n```letterboxd-library\n\n```\n\nMine',4),true);
+  assert.equal(parked('```letterboxd-library\n```\nMine',2),false,'text of your own scrolls as usual');assert.equal(parked('```js\n```\n',2),false);assert.equal(parked('\n',0),false);
+  const wait=ms=>new Promise(done=>setTimeout(done,ms)),pane=()=>{const el=h.document.createElement('div');el.scrollTop=4000;return {view:{file:{path:'Letterboxd.md'},editor:{cm:{scrollDOM:el,state:{doc:{...doc('```letterboxd-library\n```\n'),length:30},selection:{main:{head:2}}}}}}};};
+  const opened=pane(),touched=pane(),top=leaf=>leaf.view.editor.cm.scrollDOM.scrollTop;h.app.workspace.getLeavesOfType=()=>[opened,touched];
+  h.plugin.settleOpened();touched.view.editor.cm.scrollDOM.dispatchEvent(new h.dom.window.Event('wheel'));await wait(100);
+  assert.equal(top(opened),0,'a newly opened library starts at the top');assert.equal(top(touched),4000,'scrolling straight away is respected');
+  await wait(350);opened.view.editor.cm.scrollDOM.scrollTop=900;h.plugin.settleOpened();await wait(100);assert.equal(top(opened),900,'switching back to the tab keeps the place');
   assert.ok(h.app.workspace.handlers['file-open']?.length && h.app.workspace.handlers['active-leaf-change']?.length);
 });
 test('watchlist import from the export ZIP or watchlist.csv reuses library details and survives a private live watchlist', async () => {

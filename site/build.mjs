@@ -9,7 +9,7 @@ await build({
   platform: 'browser',
   format: 'iife',
   target: ['es2020'],
-  alias: { obsidian: './site/obsidian.cjs' },
+  alias: { obsidian: './site/obsidian.cjs', '@codemirror/view': './site/obsidian.cjs' },
   minify: true,
   legalComments: 'eof'
 });

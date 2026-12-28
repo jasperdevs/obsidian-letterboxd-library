@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const path=require('node:path');
-const sandbox={URL,TextDecoder,setTimeout,clearTimeout, module:{exports:{}},require:(name)=>name==='obsidian'?{Platform:{isMobile:false},Plugin:class{},PluginSettingTab:class{},ItemView:class{},AbstractInputSuggest:class{},MarkdownRenderChild:class{},Notice:class{},requestUrl:()=>{}}:require(name)};
+const sandbox={URL,TextDecoder,setTimeout,clearTimeout, module:{exports:{}},require:(name)=>name==='obsidian'?{Platform:{isMobile:false},Plugin:class{},PluginSettingTab:class{},ItemView:class{},AbstractInputSuggest:class{},MarkdownRenderChild:class{},Notice:class{},requestUrl:()=>{}}:name==='@codemirror/view'?{EditorView:{scrollHandler:{of:handler=>handler}}}:require(name)};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'main.js'),'utf8'),sandbox);
 const {text,select,kind,parseRuntime,parseCsv,watchedFromZip}=sandbox.module.exports.core;
 const films=[{title:'Zulu',year:2000,path:'/film/zulu/',runtime:90},{title:'A short, "yes"',year:1900,path:'/film/a/',runtime:40},{title:'Unknown',year:2026,path:'/film/u/',runtime:null}];
@@ -127,7 +127,7 @@ test('extended stats handle missing and empty data without invalid numbers',()=>
 });
 test('fresh installation has no preset username, note location or film data',async()=>{
  const p=new sandbox.module.exports();p.loadData=async()=>null;
- for(const name of ['addSettingTab','registerView','registerMarkdownCodeBlockProcessor','addCommand','addRibbonIcon','registerEvent'])p[name]=()=>{};p.app={workspace:{on:()=>({}),onLayoutReady:()=>{}},vault:{on:()=>({})},metadataCache:{on:()=>({})}};
+ for(const name of ['addSettingTab','registerView','registerMarkdownCodeBlockProcessor','addCommand','addRibbonIcon','registerEvent','registerEditorExtension'])p[name]=()=>{};p.app={workspace:{on:()=>({}),onLayoutReady:()=>{}},vault:{on:()=>({})},metadataCache:{on:()=>({})}};
  await p.onload();assert.equal(p.settings.username,'');assert.equal(p.settings.notePath,'Letterboxd.md');assert.equal(p.activeFilms().length,0);
 });
 function clipboardFixture() {

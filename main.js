@@ -1049,6 +1049,7 @@ var require_besties = __commonJS({
 
 // src/plugin.cjs
 var { Plugin, PluginSettingTab, Setting, Menu, Modal, ItemView, MarkdownRenderChild, Notice, Platform, requestUrl, setIcon } = require("obsidian");
+var { EditorView } = require("@codemirror/view");
 var { inflateSync: inflateSync2 } = (init_inflate(), __toCommonJS(inflate_exports));
 var { INTRO, parseDiary, changeDiary, findFilm, renderDiary, today } = require_diary();
 var { FilmNotes, filmNote, noteName, renderNoteButton } = require_film_notes();
@@ -2415,6 +2416,15 @@ function renderSettings(el, p, close) {
     p.openNote();
   }));
 }
+var BLOCK_START = /^\s*(`{3,}|~{3,})\s*letterboxd-library\s*$/;
+var BLOCK_END = /^\s*(`{3,}|~{3,})\s*$/;
+function isParked(doc, position) {
+  const line = doc.lineAt(position);
+  if (line.text.trim() || line.number < 3 || !BLOCK_END.test(doc.line(line.number - 1).text)) return false;
+  let n = line.number - 2;
+  while (n > 1 && !doc.line(n).text.trim()) n--;
+  return BLOCK_START.test(doc.line(n).text);
+}
 module.exports = class LetterboxdLibrary extends Plugin {
   async onload() {
     this.unloaded = false;
@@ -2447,14 +2457,14 @@ module.exports = class LetterboxdLibrary extends Plugin {
     this.addCommand({ id: "export-library", name: "Export library as CSV", callback: () => this.showExportOptions() });
     this.addCommand({ id: "import-library", name: "Import export", callback: () => this.chooseImport() });
     this.addRibbonIcon("clapperboard", "Open Letterboxd library", () => this.openView());
-    const opened = /* @__PURE__ */ new WeakSet();
+    this.registerEditorExtension(EditorView.scrollHandler.of((view, range) => isParked(view.state.doc, range.head)));
     const keep = () => {
-      const leaf = this.app.workspace.getMostRecentLeaf?.();
-      if (this.newlyOpened(leaf)) opened.add(leaf);
-      window.setTimeout(() => this.keepLibraryRendered(leaf, Boolean(leaf) && opened.delete(leaf)), 50);
+      this.settleOpened();
+      window.setTimeout(() => this.keepLibraryRendered(this.app.workspace.getMostRecentLeaf?.()), 50);
     };
     this.registerEvent(this.app.workspace.on("file-open", keep));
     this.registerEvent(this.app.workspace.on("active-leaf-change", keep));
+    this.registerEvent(this.app.workspace.on("layout-change", () => this.settleOpened()));
     const vault = this.app.vault;
     for (const name of ["create", "modify", "delete"]) this.registerEvent(vault.on(name, (file) => {
       if (file.path === this.settings.diaryPath) this.loadDiary();
@@ -2499,37 +2509,39 @@ module.exports = class LetterboxdLibrary extends Plugin {
       this.redraw();
     });
   }
-  // Whether a tab shows a different file than last time. Switching between tabs does not count, and neither does a note whose text is still loading.
-  newlyOpened(leaf) {
-    const path = leaf?.view?.file?.path;
-    if (!path || leaf.view.editor?.getValue() === "" || this.openFiles.get(leaf) === path) return false;
-    this.openFiles.set(leaf, path);
-    return true;
+  // Until the library is drawn its note is only a few lines, so the editor counts it as scrolled to the bottom and can stay there as the page grows.
+  // A note that is new to its tab is therefore held at the top for a moment, unless it is scrolled, clicked or typed in first.
+  settleOpened() {
+    for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
+      const { view } = leaf, path = view.file?.path, cm = view.editor?.cm;
+      if (!path || !cm || !cm.state.doc.length || this.openFiles.get(leaf) === path) continue;
+      this.openFiles.set(leaf, path);
+      const used = new AbortController();
+      for (const name of ["wheel", "touchstart", "pointerdown", "keydown"]) cm.scrollDOM.addEventListener(name, () => used.abort(), { signal: used.signal, passive: true });
+      for (const delay of [60, 200, 400]) window.setTimeout(() => {
+        if (!used.signal.aborted && view.file?.path === path && isParked(cm.state.doc, cm.state.selection.main.head)) cm.scrollDOM.scrollTop = 0;
+        if (delay === 400) used.abort();
+      }, delay);
+    }
   }
   // A note that starts with the library block opens with the cursor inside it, and Live Preview then shows the raw code.
   // When a note opens or is focused, a cursor sitting inside the block is moved to the line below so the library stays rendered.
-  // `opened` is a note that was just opened, not one that was switched back to.
-  keepLibraryRendered(leaf, opened = false) {
+  keepLibraryRendered(leaf) {
     const view = leaf?.view, editor = view?.editor;
     if (view?.getViewType?.() !== "markdown" || view.getMode?.() !== "source" || !editor) return;
     const cursor = editor.getCursor(), lines = editor.getValue().split("\n");
-    const toStart = (line) => editor.scrollTo?.(null, line ? editor.cm?.lineBlockAt?.(editor.posToOffset({ line, ch: 0 })).top : 0);
     let start = -1;
     for (let i = 0; i < lines.length; i++) {
       if (start < 0) {
-        if (/^\s*(`{3,}|~{3,})\s*letterboxd-library\s*$/.test(lines[i])) start = i;
+        if (BLOCK_START.test(lines[i])) start = i;
         continue;
       }
-      if (!/^\s*(`{3,}|~{3,})\s*$/.test(lines[i])) continue;
+      if (!BLOCK_END.test(lines[i])) continue;
       if (cursor.line >= start && cursor.line <= i) {
         if (i + 1 >= lines.length) editor.replaceRange("\n", { line: i, ch: lines[i].length });
-        if (opened) toStart(start);
-        const place = editor.cm?.scrollSnapshot?.();
         editor.setCursor({ line: i + 1, ch: 0 });
-        if (place) editor.cm.dispatch({ effects: place });
         return;
       }
-      if (opened && cursor.line === i + 1 && !lines[i + 1].trim()) toStart(start);
       start = -1;
     }
   }
@@ -3215,4 +3227,4 @@ module.exports = class LetterboxdLibrary extends Plugin {
     }
   }
 };
-module.exports.core = { select, text, kind, parseList, parseRuntime, parseCsv, watchedFromZip, zipEntry, exportData, parseMetadata, smallPoster, stats, filterFilms, validUsername, filmUrl, releaseDate, releaseLabel, libraryCsv, parseRecentLogs, LibraryBlock, validNotePath, loggedLabel, validReviewUrl, mergeReviews, reviewHtmlText, LibraryView, parseDiary, changeDiary, searchFilms, insights, topNames, parseFavorites, parsePeople, combinations, parseDiaryCsv, filmNote, noteName, validFolder };
+module.exports.core = { select, text, kind, parseList, parseRuntime, parseCsv, watchedFromZip, zipEntry, exportData, parseMetadata, smallPoster, stats, filterFilms, validUsername, filmUrl, releaseDate, releaseLabel, libraryCsv, parseRecentLogs, LibraryBlock, validNotePath, loggedLabel, validReviewUrl, mergeReviews, reviewHtmlText, LibraryView, parseDiary, changeDiary, searchFilms, insights, topNames, parseFavorites, parsePeople, combinations, parseDiaryCsv, filmNote, noteName, validFolder, isParked };
